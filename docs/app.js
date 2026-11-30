@@ -325,6 +325,8 @@ function openSheet(day, celebrate = false) {
   } else {
     history.replaceState({ sheet: true }, '', `#puerta-${day}`);
   }
+  const st = $('.s-title', body);
+  if (st && /\p{L}/u.test(st.textContent) && st.textContent === st.textContent.toLocaleUpperCase('es')) st.classList.add('caps');
   $('.sheet-panel').scrollTop = 0;
   if (celebrate && is24) confetti(320);
   else if (celebrate) confetti(70);

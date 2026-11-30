@@ -371,6 +371,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .s-num.gold { background: linear-gradient(135deg, #f6d98f, #c9963f); color: var(--wine-800); }
 .s-date { margin: 0; font-size: 12px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--red); }
 .s-title { margin: 2px 0 0; font-family: var(--display); font-weight: 400; font-style: italic; font-size: 26px; line-height: 1.15; color: var(--wine-800); }
+.s-title.caps { font-size: clamp(17px, 5vw, 21px); letter-spacing: .02em; line-height: 1.2; }
+.s-head > div:last-child { min-width: 0; }
 
 .blk { margin: 0 0 18px; }
 .blk-text { font-family: var(--display); font-size: 18px; line-height: 1.6; white-space: pre-line; color: var(--ink); }
