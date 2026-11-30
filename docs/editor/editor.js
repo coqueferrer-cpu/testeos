@@ -6,7 +6,7 @@ const $ = (s, el = document) => el.querySelector(s);
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 const DATA = 'docs/data';
-const DEFAULT_REPO = { owner: 'coqueferrer-cpu', repo: 'testeos', branch: 'claude/daily-gift-app-s5r33h' };
+const DEFAULT_REPO = { owner: 'coqueferrer-cpu', repo: 'testeos', branch: 'main' };
 const params = new URLSearchParams(location.search);
 const MOCK = ['localhost', '127.0.0.1'].includes(location.hostname) && params.has('mock');
 
