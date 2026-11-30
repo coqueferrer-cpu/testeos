@@ -1,0 +1,635 @@
+// Calendario de Adviento cifrado.
+// - data/publico.json: sal, pista y año (lo único legible sin contraseña)
+// - data/contenido.bin y data/m/*.bin: AES-256-GCM, IV(12) | datos | tag
+
+const $ = (s, el = document) => el.querySelector(s);
+const enc = new TextEncoder();
+const LS_OPENED = 'adv-opened';
+
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch { /* modo privado */ } },
+  del(k) { try { localStorage.removeItem(k); } catch { /* */ } },
+};
+
+const state = {
+  pub: null,
+  key: null,
+  data: null,
+  offset: 0,          // ms a sumar al reloj del móvil (hora del servidor)
+  unlocked: -1,
+  opened: new Set(JSON.parse(store.get(LS_OPENED) || '[]')),
+  media: new Map(),   // ruta → Promise<objectURL>
+  current: 0,
+};
+
+const ICON = {
+  lock: '<svg class="lock-ic" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M7 10V8a5 5 0 0 1 10 0v2h1a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1zm2 0h6V8a3 3 0 0 0-6 0z"/></svg>',
+  heart: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 21s-7.5-4.6-9.6-9.3C.9 8.3 3 4.5 6.7 4.5c2.1 0 3.6 1.1 5.3 3 1.7-1.9 3.2-3 5.3-3 3.7 0 5.8 3.8 4.3 7.2C19.5 16.4 12 21 12 21z"/></svg>',
+  play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5.5v13a1 1 0 0 0 1.5.9l10.4-6.5a1 1 0 0 0 0-1.8L9.5 4.6A1 1 0 0 0 8 5.5z"/></svg>',
+  pause: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>',
+  tree: `<svg viewBox="0 0 64 64" aria-hidden="true">
+    <path d="M32 6l3 6.5 7 .8-5.2 4.8 1.4 7-6.2-3.6-6.2 3.6 1.4-7L22 13.3l7-.8z" fill="#f0cf85"/>
+    <path d="M32 20L18 38h8L14 52h36L38 38h8z" fill="#2f6b4f" stroke="#f0cf85" stroke-width="1.5" stroke-linejoin="round"/>
+    <rect x="28" y="52" width="8" height="7" rx="1" fill="#8a5a2b"/>
+    <circle cx="27" cy="34" r="2" fill="#bf3048"/><circle cx="37" cy="44" r="2" fill="#f0cf85"/><circle cx="24" cy="47" r="2" fill="#f0cf85"/><circle cx="36" cy="31" r="1.6" fill="#f6ead5"/>
+  </svg>`,
+};
+
+// Orden de las puertas en la cuadrícula (la 24 ocupa el centro, 2×2).
+const LAYOUT = [5, 12, 1, 18, 9, 21, 14, 3, 16, 7, 2, 20, 11, 6, 'tree', 13, 19, 4, 22, 8, 15, 23, 10, 17];
+
+// ---------------------------------------------------------------- utilidades
+
+const normalize = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, '');
+const b64 = {
+  to: (u8) => btoa(String.fromCharCode(...u8)),
+  from: (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0)),
+};
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pad = (n) => String(n).padStart(2, '0');
+
+function toast(msg, ms = 2800) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => t.classList.remove('show'), ms);
+}
+
+function show(id) {
+  for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== id;
+}
+
+// ---------------------------------------------------------------- cifrado
+
+async function deriveKey(password) {
+  const { salt, iter } = state.pub;
+  const base = await crypto.subtle.importKey('raw', enc.encode(normalize(password)), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: b64.from(salt), iterations: iter }, base, 256);
+  return new Uint8Array(bits);
+}
+
+async function decrypt(buf, key = state.key) {
+  const u8 = new Uint8Array(buf);
+  return crypto.subtle.decrypt({ name: 'AES-GCM', iv: u8.subarray(0, 12) }, key, u8.subarray(12));
+}
+
+async function fetchBin(path) {
+  const r = await fetch(`data/${path}`);
+  if (!r.ok) throw new Error(`HTTP ${r.status} en ${path}`);
+  return r.arrayBuffer();
+}
+
+async function tryUnlock(raw) {
+  const key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
+  const plain = await decrypt(await fetchBin('contenido.bin'), key); // lanza si la clave no es correcta
+  state.key = key;
+  state.data = JSON.parse(new TextDecoder().decode(plain));
+}
+
+function media(path, mime) {
+  if (!state.media.has(path)) {
+    state.media.set(path, fetchBin(path).then(decrypt).then((buf) => URL.createObjectURL(new Blob([buf], { type: mime }))));
+  }
+  return state.media.get(path);
+}
+
+// ---------------------------------------------------------------- tiempo
+
+const params = new URLSearchParams(location.search);
+const isLocal = ['localhost', '127.0.0.1'].includes(location.hostname);
+
+async function syncClock() {
+  // Para que cambiar la hora del móvil no sirva para adelantarse 😉
+  if (isLocal && params.get('simular')) {
+    state.offset = Date.parse(params.get('simular')) - Date.now();
+    return;
+  }
+  try {
+    const r = await fetch(`./?t=${Date.now()}`, { method: 'HEAD', cache: 'no-store' });
+    const d = Date.parse(r.headers.get('date'));
+    if (!Number.isNaN(d)) state.offset = d - Date.now();
+  } catch { /* sin conexión: usamos la hora del móvil */ }
+}
+
+let zoneFmt;
+function nowParts() {
+  zoneFmt ??= new Intl.DateTimeFormat('en-GB', {
+    timeZone: state.pub.tz, year: 'numeric', month: 'numeric', day: 'numeric',
+    hour: 'numeric', minute: 'numeric', second: 'numeric', hourCycle: 'h23',
+  });
+  const p = Object.fromEntries(zoneFmt.formatToParts(Date.now() + state.offset).map((x) => [x.type, x.value]));
+  return { y: +p.year, mo: +p.month, d: +p.day, h: +p.hour % 24, mi: +p.minute, s: +p.second };
+}
+
+function unlockedCount(z) {
+  const Y = state.pub.year;
+  if (z.y < Y || (z.y === Y && z.mo < 12)) return 0;
+  if (z.y === Y) return Math.min(z.d, state.pub.days);
+  return state.pub.days;
+}
+
+function secondsUntil(z, y, mo, d) {
+  return (Date.UTC(y, mo - 1, d) - Date.UTC(z.y, z.mo - 1, z.d, z.h, z.mi, z.s)) / 1000;
+}
+
+function fmtCountdown(sec) {
+  const d = Math.floor(sec / 86400);
+  const h = Math.floor((sec % 86400) / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = Math.floor(sec % 60);
+  return (d ? `${d} ${d === 1 ? 'día' : 'días'} ` : '') + `${pad(h)}:${pad(m)}:${pad(s)}`;
+}
+
+const dateLabel = (day) => new Intl.DateTimeFormat('es-ES', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' })
+  .format(Date.UTC(state.pub.year, 11, day));
+
+// ---------------------------------------------------------------- calendario
+
+function renderGrid() {
+  const grid = $('#grid');
+  grid.innerHTML = '';
+  const big = document.createElement('button');
+  big.className = 'door big';
+  big.dataset.day = '24';
+  big.innerHTML = '<span class="label">El gran día</span><span class="num">24</span>';
+  grid.append(big);
+
+  for (const item of LAYOUT) {
+    if (item === 'tree') {
+      const o = document.createElement('div');
+      o.className = 'ornament';
+      o.innerHTML = ICON.tree;
+      grid.append(o);
+      continue;
+    }
+    const b = document.createElement('button');
+    b.className = `door wrap-${(item * 3 + Math.floor(item / 4)) % 4}`;
+    b.dataset.day = item;
+    b.innerHTML = `<span class="num">${item}</span>`;
+    grid.append(b);
+  }
+  grid.onclick = (e) => {
+    const door = e.target.closest('.door');
+    if (door) onDoor(door, +door.dataset.day);
+  };
+  refreshDoors();
+}
+
+function firstImage(day) {
+  const blocks = state.data.days[day]?.blocks || [];
+  const b = blocks.find((x) => x.t === 'img' || x.t === 'video');
+  return b && (b.thumb || b.poster);
+}
+
+function refreshDoors() {
+  const n = state.unlocked;
+  for (const door of document.querySelectorAll('.door')) {
+    const day = +door.dataset.day;
+    const isOpen = state.opened.has(day) && day <= n;
+    const locked = day > n;
+    door.classList.toggle('locked', locked);
+    door.classList.toggle('opened', isOpen);
+    door.classList.toggle('today', day === n && !isOpen && state.pub.days >= n);
+    door.classList.toggle('pending', !locked && !isOpen && day !== n);
+    door.setAttribute('aria-label', `Puerta ${day}${locked ? ', cerrada con candado' : isOpen ? ', ya abierta' : ', lista para abrir'}`);
+
+    door.querySelector('.lock-ic')?.remove();
+    door.querySelector('.badge')?.remove();
+    door.querySelector('.peek')?.remove();
+    door.querySelector('.heart')?.remove();
+    if (locked) door.insertAdjacentHTML('afterbegin', ICON.lock);
+    else if (day === n && !isOpen) door.insertAdjacentHTML('afterbegin', '<span class="badge">HOY</span>');
+    if (isOpen) {
+      const thumb = firstImage(day);
+      if (thumb) {
+        const img = new Image();
+        img.className = 'peek';
+        img.alt = '';
+        door.prepend(img);
+        media(thumb, 'image/jpeg').then((u) => { img.src = u; img.onload = () => img.classList.add('ready'); }).catch(() => {});
+      } else {
+        door.insertAdjacentHTML('afterbegin', `<span class="heart">${ICON.heart}</span>`);
+      }
+    }
+  }
+  const opened = [...state.opened].filter((d) => d <= n).length;
+  $('#progress').textContent = n ? `Has abierto ${opened} de ${state.pub.days} puertas` : '';
+}
+
+function tick() {
+  const z = nowParts();
+  const n = unlockedCount(z);
+  if (n !== state.unlocked) {
+    const first = state.unlocked === -1;
+    state.unlocked = n;
+    refreshDoors();
+    if (!first && n > 0) toast(`¡Se acaba de abrir la puerta ${n}! 🎁`);
+  }
+  const st = $('#status');
+  const Y = state.pub.year;
+  if (n === 0) {
+    st.innerHTML = `La primera puerta se abre en <strong>${fmtCountdown(secondsUntil(z, Y, 12, 1))}</strong>`;
+  } else if (n < state.pub.days) {
+    if (!state.opened.has(n)) st.innerHTML = `✨ Hoy toca la <strong>puerta ${n}</strong>. ¡Búscala!`;
+    else st.innerHTML = `Próxima puerta en <strong>${fmtCountdown(secondsUntil(z, z.y, z.mo, z.d + 1))}</strong>`;
+  } else {
+    st.innerHTML = state.opened.has(state.pub.days)
+      ? '❤️ <strong>¡Feliz Navidad!</strong> Ya están todas abiertas'
+      : '🎄 Hoy es <strong>el gran día</strong>. Abre la puerta 24';
+  }
+}
+
+function onDoor(door, day) {
+  if (day > state.unlocked) {
+    door.classList.remove('wiggle');
+    void door.offsetWidth;
+    door.classList.add('wiggle');
+    const z = nowParts();
+    const Y = state.pub.year;
+    const secs = secondsUntil(z, Y, 12, day);
+    const days = Math.ceil(secs / 86400);
+    toast(days <= 1
+      ? `Paciencia… la puerta ${day} se abre esta noche a las 00:00 🔒`
+      : `La puerta ${day} se abre el ${day} de diciembre. Faltan ${days} días 🔒`);
+    return;
+  }
+  const first = !state.opened.has(day);
+  if (first) {
+    door.classList.add('opening');
+    sparkle(door);
+    setTimeout(() => {
+      door.classList.remove('opening');
+      markOpened(day);
+      openSheet(day, true);
+    }, 520);
+  } else {
+    openSheet(day);
+  }
+}
+
+function markOpened(day) {
+  state.opened.add(day);
+  store.set(LS_OPENED, JSON.stringify([...state.opened]));
+  refreshDoors();
+  tick();
+}
+
+// ---------------------------------------------------------------- hoja de contenido
+
+const sheet = $('#sheet');
+const body = $('#sheet-body');
+
+function openSheet(day, celebrate = false) {
+  state.current = day;
+  stopAudio();
+  const d = state.data.days[day];
+  const is24 = day === state.pub.days;
+  body.innerHTML = `
+    <header class="s-head">
+      <div class="s-num ${is24 ? 'gold' : ''}">${day}</div>
+      <div>
+        <p class="s-date">${esc(dateLabel(day))}</p>
+        <h2 class="s-title" id="sheet-title">${esc(d?.title || (is24 ? 'El gran día' : `Puerta ${day}`))}</h2>
+      </div>
+    </header>`;
+  if (!d || !d.blocks.length) {
+    body.insertAdjacentHTML('beforeend', `<p class="empty-day">${esc(state.data.empty)}</p>`);
+  } else {
+    d.blocks.forEach((b, i) => body.append(renderBlock(b, i)));
+  }
+  if (is24) body.append(renderFinale());
+
+  const prev = day - 1;
+  const next = day + 1;
+  const pb = $('#prev-day');
+  const nb = $('#next-day');
+  pb.disabled = prev < 1;
+  pb.textContent = `← Puerta ${prev}`;
+  pb.onclick = () => openSheet(prev);
+  nb.disabled = next > state.unlocked;
+  nb.textContent = `Puerta ${next} →`;
+  nb.onclick = () => {
+    if (!state.opened.has(next)) markOpened(next);
+    openSheet(next);
+  };
+
+  if (sheet.hidden) {
+    sheet.hidden = false;
+    document.body.classList.add('no-scroll');
+    history.pushState({ sheet: true }, '', `#puerta-${day}`);
+  } else {
+    history.replaceState({ sheet: true }, '', `#puerta-${day}`);
+  }
+  $('.sheet-panel').scrollTop = 0;
+  if (celebrate && is24) confetti(320);
+  else if (celebrate) confetti(70);
+}
+
+function closeSheet(fromHistory = false) {
+  if (sheet.hidden) return;
+  stopAudio();
+  for (const v of body.querySelectorAll('video')) v.pause();
+  sheet.hidden = true;
+  document.body.classList.remove('no-scroll');
+  body.innerHTML = '';
+  if (!fromHistory && history.state?.sheet) history.back();
+}
+
+sheet.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) closeSheet(); });
+addEventListener('popstate', () => { closeLightbox(); closeSheet(true); });
+addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (!$('#lightbox').hidden) closeLightbox();
+  else closeSheet();
+});
+
+function renderBlock(b, i) {
+  const el = document.createElement('div');
+  el.className = 'blk';
+  switch (b.t) {
+    case 'text':
+      el.classList.add('blk-text');
+      el.textContent = b.text;
+      break;
+    case 'img': {
+      const fig = document.createElement('figure');
+      fig.className = 'polaroid';
+      fig.style.setProperty('--tilt', `${i % 2 ? 1.3 : -1.2}deg`);
+      fig.innerHTML = `<div class="ph" style="aspect-ratio:${b.w}/${b.h}"><img alt="${esc(b.caption || 'Foto')}"></div>`
+        + (b.caption ? `<figcaption>${esc(b.caption)}</figcaption>` : '');
+      const img = $('img', fig);
+      media(b.src, 'image/jpeg').then((u) => {
+        img.src = u;
+        img.onload = () => { img.classList.add('ready'); $('.ph', fig).style.animation = 'none'; };
+      });
+      img.onclick = () => openLightbox(img.src);
+      el.append(fig);
+      break;
+    }
+    case 'video': {
+      const fig = document.createElement('figure');
+      fig.className = 'polaroid';
+      fig.innerHTML = `<video controls playsinline preload="metadata"></video>${b.caption ? `<figcaption>${esc(b.caption)}</figcaption>` : ''}`;
+      const v = $('video', fig);
+      media(b.poster, 'image/jpeg').then((u) => { v.poster = u; });
+      media(b.src, b.mime).then((u) => { v.src = u; });
+      el.append(fig);
+      break;
+    }
+    case 'audio':
+      el.append(audioPlayer(b));
+      break;
+    case 'song':
+      el.classList.add('song');
+      if (b.kind === 'spotify') {
+        el.innerHTML = `<iframe src="${esc(b.embed)}" height="${b.h}" loading="lazy" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" title="Canción"></iframe>`;
+      } else if (b.kind === 'youtube') {
+        el.innerHTML = `<div class="yt"><iframe src="${esc(b.embed)}" loading="lazy" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen title="Canción"></iframe></div>`;
+      } else {
+        el.innerHTML = `<a class="link-btn" href="${esc(b.url)}" target="_blank" rel="noopener">♫ Escuchar canción</a>`;
+      }
+      if (b.caption) el.insertAdjacentHTML('beforeend', `<p class="cap-below">${esc(b.caption)}</p>`);
+      break;
+    case 'voucher':
+      el.className = 'voucher';
+      el.innerHTML = `<div class="v-label">Vale por</div><div class="v-text">${esc(b.text)}</div>`
+        + `<div class="v-note">${esc(b.note || `Canjeable cuando tú quieras · ${state.data.from || ''}`)}</div>`;
+      break;
+    case 'link':
+      el.innerHTML = `<a class="link-btn" href="${esc(b.url)}" target="_blank" rel="noopener">${esc(b.text)} ↗</a>`;
+      break;
+  }
+  return el;
+}
+
+// Reproductor de notas de voz con forma de onda
+let activeAudio = null;
+function stopAudio() {
+  if (activeAudio) { activeAudio.pause(); activeAudio = null; }
+}
+
+function audioPlayer(b) {
+  const wrap = document.createElement('div');
+  wrap.className = 'audio';
+  const N = 38;
+  let seed = [...b.src].reduce((a, c) => a + c.charCodeAt(0), 0);
+  const rnd = () => ((seed = (seed * 9301 + 49297) % 233280) / 233280);
+  const bars = Array.from({ length: N }, (_, i) => `<i style="height:${Math.round(18 + 82 * Math.abs(Math.sin(i * 0.55)) * (0.4 + rnd() * 0.6))}%"></i>`).join('');
+  const total = b.dur ? `${Math.floor(b.dur / 60)}:${pad(b.dur % 60)}` : '';
+  wrap.innerHTML = `<button class="play" aria-label="Reproducir">${ICON.play}</button>
+    <div class="a-main"><div class="wave">${bars}</div>
+    <div class="a-meta"><span class="cap">${esc(b.caption || 'Nota de voz')}</span><span class="time">0:00${total ? ` / ${total}` : ''}</span></div></div>`;
+  const audio = new Audio();
+  audio.preload = 'auto';
+  const btn = $('.play', wrap);
+  const time = $('.time', wrap);
+  const ticks = [...wrap.querySelectorAll('.wave i')];
+  let ready = null;
+  const load = () => (ready ??= media(b.src, b.mime).then((u) => { audio.src = u; }));
+
+  const paint = () => {
+    const p = audio.duration ? audio.currentTime / audio.duration : 0;
+    ticks.forEach((t, i) => t.classList.toggle('on', i / N < p));
+    const c = Math.floor(audio.currentTime);
+    time.textContent = `${Math.floor(c / 60)}:${pad(c % 60)}${total ? ` / ${total}` : ''}`;
+  };
+  audio.ontimeupdate = paint;
+  audio.onplay = () => { btn.innerHTML = ICON.pause; btn.setAttribute('aria-label', 'Pausar'); };
+  audio.onpause = audio.onended = () => { btn.innerHTML = ICON.play; btn.setAttribute('aria-label', 'Reproducir'); };
+
+  btn.onclick = async () => {
+    if (!audio.paused) { audio.pause(); return; }
+    if (activeAudio && activeAudio !== audio) activeAudio.pause();
+    wrap.setAttribute('aria-busy', 'true');
+    await load();
+    wrap.removeAttribute('aria-busy');
+    activeAudio = audio;
+    audio.play();
+  };
+  $('.wave', wrap).onclick = async (e) => {
+    await load();
+    const r = e.currentTarget.getBoundingClientRect();
+    const seek = () => { audio.currentTime = ((e.clientX - r.left) / r.width) * audio.duration; paint(); };
+    if (audio.duration) seek(); else audio.addEventListener('loadedmetadata', seek, { once: true });
+  };
+  load();
+  return wrap;
+}
+
+function renderFinale() {
+  const f = document.createElement('section');
+  f.className = 'finale';
+  const items = [];
+  const vouchers = [];
+  for (let d = 1; d <= state.pub.days; d++) {
+    for (const b of state.data.days[d]?.blocks || []) {
+      if ((b.t === 'img' || b.t === 'video') && !items.some((x) => x.day === d)) items.push({ day: d, thumb: b.thumb || b.poster });
+      if (b.t === 'voucher') vouchers.push(b.text);
+    }
+    if (!items.some((x) => x.day === d) && state.data.days[d]?.title) items.push({ day: d, title: state.data.days[d].title });
+  }
+  f.innerHTML = `<h3>Nuestro <em>diciembre</em></h3>
+    <p class="f-sub">${state.pub.days} puertas, ${state.pub.days} recuerdos</p>
+    ${state.data.finale ? `<p class="f-text">${esc(state.data.finale)}</p>` : ''}
+    <div class="recap"></div>
+    ${vouchers.length ? `<div class="vouchers-mini">${vouchers.map((v) => `<span>🎟️ ${esc(v)}</span>`).join('')}</div>` : ''}`;
+  const recap = $('.recap', f);
+  for (const it of items) {
+    const btn = document.createElement('button');
+    btn.setAttribute('aria-label', `Ir a la puerta ${it.day}`);
+    if (it.thumb) {
+      btn.innerHTML = `<img alt=""><span>${it.day}</span>`;
+      media(it.thumb, 'image/jpeg').then((u) => { $('img', btn).src = u; });
+    } else {
+      btn.innerHTML = `<div class="r-text">${esc(it.title)}</div><span>${it.day}</span>`;
+    }
+    btn.onclick = () => openSheet(it.day);
+    recap.append(btn);
+  }
+  return f;
+}
+
+// ---------------------------------------------------------------- visor de fotos
+
+function openLightbox(src) {
+  const lb = $('#lightbox');
+  $('img', lb).src = src;
+  lb.hidden = false;
+}
+function closeLightbox() { $('#lightbox').hidden = true; }
+$('#lightbox').onclick = closeLightbox;
+
+// ---------------------------------------------------------------- efectos
+
+function sparkle(el) {
+  const r = el.getBoundingClientRect();
+  confetti(24, { x: (r.left + r.width / 2) / innerWidth, y: (r.top + r.height / 2) / innerHeight, spread: 0.6, small: true });
+}
+
+function confetti(count, { x = 0.5, y = -0.05, spread = 1, small = false } = {}) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const cv = $('#confetti');
+  const ctx = cv.getContext('2d');
+  const dpr = Math.min(devicePixelRatio || 1, 2);
+  cv.width = innerWidth * dpr;
+  cv.height = innerHeight * dpr;
+  ctx.scale(dpr, dpr);
+  const colors = ['#f0cf85', '#d9a84e', '#bf3048', '#f6ead5', '#2f6b4f', '#fbe7b6'];
+  const parts = Array.from({ length: count }, () => ({
+    x: x * innerWidth + (Math.random() - 0.5) * (small ? 20 : innerWidth * spread),
+    y: y * innerHeight,
+    vx: (Math.random() - 0.5) * (small ? 7 : 4),
+    vy: small ? -Math.random() * 7 - 2 : Math.random() * 3 + 2,
+    s: small ? Math.random() * 4 + 3 : Math.random() * 6 + 5,
+    r: Math.random() * Math.PI,
+    vr: (Math.random() - 0.5) * 0.3,
+    c: colors[(Math.random() * colors.length) | 0],
+    round: Math.random() < 0.3,
+  }));
+  const start = performance.now();
+  const life = small ? 1100 : 4200;
+  (function frame(t) {
+    const k = (t - start) / life;
+    ctx.clearRect(0, 0, innerWidth, innerHeight);
+    for (const p of parts) {
+      p.vy += small ? 0.25 : 0.05;
+      p.vx *= 0.99;
+      p.x += p.vx + (small ? 0 : Math.sin((t / 400) + p.r) * 0.6);
+      p.y += p.vy;
+      p.r += p.vr;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, 1 - k * k);
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.r);
+      ctx.fillStyle = p.c;
+      if (p.round) { ctx.beginPath(); ctx.arc(0, 0, p.s / 2, 0, Math.PI * 2); ctx.fill(); } else ctx.fillRect(-p.s / 2, -p.s / 4, p.s, p.s / 2);
+      ctx.restore();
+    }
+    if (k < 1) requestAnimationFrame(frame);
+    else ctx.clearRect(0, 0, innerWidth, innerHeight);
+  })(start);
+}
+
+function snow() {
+  const box = $('#snow');
+  for (let i = 0; i < 28; i++) {
+    const f = document.createElement('i');
+    const s = Math.random() * 3.5 + 1.5;
+    f.style.cssText = `left:${Math.random() * 100}%;--s:${s}px;--o:${(Math.random() * 0.35 + 0.15).toFixed(2)};`
+      + `--d:${(Math.random() * 12 + 12).toFixed(1)}s;--delay:-${(Math.random() * 24).toFixed(1)}s;--drift:${Math.round(Math.random() * 60 - 30)}px`;
+    box.append(f);
+  }
+}
+
+// ---------------------------------------------------------------- arranque
+
+function enterCalendar() {
+  const d = state.data;
+  $('#to-name').textContent = d.to || '';
+  $('#intro').textContent = d.intro || '';
+  $('#eyebrow').textContent = `Calendario de Adviento · ${state.pub.year}`;
+  $('#signature').textContent = d.from ? `Con todo mi cariño, ${d.from}` : '';
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  $('#install-tip').hidden = !!standalone;
+  show('home');
+  renderGrid();
+  tick();
+  setInterval(tick, 1000);
+  addEventListener('visibilitychange', () => { if (!document.hidden) syncClock().then(tick); });
+  const m = location.hash.match(/^#puerta-(\d+)$/);
+  if (m && +m[1] <= state.unlocked) {
+    history.replaceState(null, '', location.pathname + location.search);
+    openSheet(+m[1]);
+  }
+}
+
+async function main() {
+  snow();
+  if (isLocal && params.has('reset')) { store.del(LS_OPENED); state.opened.clear(); }
+  try {
+    const [pub] = await Promise.all([fetch('data/publico.json', { cache: 'no-cache' }).then((r) => r.json()), syncClock()]);
+    state.pub = pub;
+  } catch {
+    $('#loading').innerHTML = '<p>No se ha podido cargar. Revisa la conexión y vuelve a intentarlo.</p>';
+    return;
+  }
+  const keyName = `adv-key-${state.pub.salt}`;
+  const saved = store.get(keyName);
+  if (saved) {
+    try {
+      await tryUnlock(b64.from(saved));
+      return enterCalendar();
+    } catch { store.del(keyName); }
+  }
+
+  if (state.pub.hint) { $('#lock-hint').textContent = state.pub.hint; $('#lock-hint').hidden = false; }
+  show('lock');
+  const form = $('#lock-form');
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = $('button', form);
+    btn.disabled = true;
+    btn.textContent = 'Abriendo…';
+    $('#lock-error').textContent = '';
+    try {
+      const raw = await deriveKey($('#pw').value);
+      await tryUnlock(raw);
+      store.set(keyName, b64.to(raw));
+      confetti(120);
+      enterCalendar();
+    } catch {
+      $('#lock-error').textContent = 'Esa no es… ¡prueba otra vez! 😉';
+      $('.lock-card').classList.remove('shake');
+      void $('.lock-card').offsetWidth;
+      $('.lock-card').classList.add('shake');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Abrir';
+    }
+  };
+  $('#pw').focus();
+}
+
+main();

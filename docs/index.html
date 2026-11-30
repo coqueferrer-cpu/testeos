@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Un regalo para ti 🎁</title>
+  <meta name="description" content="Un calendario de Adviento hecho a mano. Cada día de diciembre se abre una puerta nueva.">
+  <meta property="og:title" content="Un regalo para ti 🎁">
+  <meta property="og:description" content="Cada día de diciembre se abre una puerta nueva.">
+  <meta property="og:image" content="https://coqueferrer-cpu.github.io/testeos/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:type" content="website">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#4a0f1a">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon-180.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Adviento">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;1,9..144,400;1,9..144,600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="snow" aria-hidden="true"></div>
+
+  <main id="app">
+    <!-- Pantalla de carga -->
+    <section id="loading" class="screen center">
+      <div class="spinner" aria-label="Cargando"></div>
+    </section>
+
+    <!-- Contraseña -->
+    <section id="lock" class="screen center" hidden>
+      <div class="lock-card">
+        <svg class="gift-ill" viewBox="0 0 120 120" aria-hidden="true">
+          <ellipse cx="60" cy="108" rx="40" ry="5" fill="#000" opacity=".25"/>
+          <rect x="18" y="50" width="84" height="56" rx="6" fill="#a3263a"/>
+          <rect x="12" y="38" width="96" height="18" rx="5" fill="#bf3048"/>
+          <rect x="52" y="38" width="16" height="68" fill="#e6b65c"/>
+          <path d="M60 38c-6-14-24-22-30-12-5 9 14 13 30 12zM60 38c6-14 24-22 30-12 5 9-14 13-30 12z" fill="#f0cf85" stroke="#d9a84e" stroke-width="2"/>
+          <circle cx="60" cy="38" r="5" fill="#d9a84e"/>
+        </svg>
+        <p class="eyebrow">Tienes un regalo</p>
+        <h1 class="lock-title">Algo especial <em>te espera</em></h1>
+        <p class="lock-text">Escribe la palabra secreta para abrirlo.</p>
+        <form id="lock-form" autocomplete="off">
+          <input id="pw" type="text" inputmode="text" autocapitalize="none" autocorrect="off" spellcheck="false"
+                 placeholder="Palabra secreta" aria-label="Palabra secreta" required>
+          <button type="submit" class="btn-gold">Abrir</button>
+        </form>
+        <p id="lock-hint" class="lock-hint" hidden></p>
+        <p id="lock-error" class="lock-error" role="alert"></p>
+      </div>
+    </section>
+
+    <!-- Calendario -->
+    <section id="home" class="screen" hidden>
+      <header class="hero">
+        <p class="eyebrow" id="eyebrow">Calendario de Adviento</p>
+        <h1 class="hero-title"><span class="para">Para</span> <span id="to-name"></span></h1>
+        <p id="intro" class="intro"></p>
+        <div id="status" class="status"></div>
+      </header>
+
+      <div class="cabinet">
+        <div id="grid" class="grid"></div>
+      </div>
+
+      <p class="progress" id="progress"></p>
+
+      <footer class="foot">
+        <p id="signature" class="signature"></p>
+        <p id="install-tip" class="install-tip" hidden>
+          Para tenerlo como una app: en el iPhone toca <strong>Compartir</strong> → <strong>Añadir a pantalla de inicio</strong>.
+          En Android, menú <strong>⋮</strong> → <strong>Añadir a pantalla de inicio</strong>.
+        </p>
+      </footer>
+    </section>
+  </main>
+
+  <!-- Contenido de una puerta -->
+  <div id="sheet" class="sheet" hidden>
+    <div class="sheet-backdrop" data-close></div>
+    <article class="sheet-panel" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+      <button class="sheet-close" data-close aria-label="Cerrar">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+      <div id="sheet-body" class="sheet-body"></div>
+      <nav class="sheet-nav">
+        <button id="prev-day" class="nav-btn"></button>
+        <button id="next-day" class="nav-btn"></button>
+      </nav>
+    </article>
+  </div>
+
+  <div id="lightbox" class="lightbox" hidden><img alt=""></div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <canvas id="confetti" aria-hidden="true"></canvas>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
