@@ -23,6 +23,7 @@ CAL_PASSWORD="palabra secreta" node tools/unpack.mjs   # recuperar el contenido
   "dias": {
     "1": { "titulo": "…", "contenido": [
       { "texto": "Carta…" },
+      { "frase": "¡Buenos días, dormilona! ☀️" },
       { "foto": "media/foto.jpg", "pie": "…" },
       { "audio": "media/nota.ogg", "pie": "…" },
       { "video": "media/clip.mp4", "pie": "…" },

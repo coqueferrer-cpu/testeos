@@ -382,19 +382,23 @@ function renderBlock(b, i) {
       el.append(audioPlayer(b));
       break;
     case 'song':
-      el.classList.add('song');
+      el.classList.add('song', 'with-vinyl');
+      el.innerHTML = `<div class="vinyl-card"><div class="vinyl"></div><h4>${esc(b.caption || 'Nuestra canción')}</h4></div>`;
       if (b.kind === 'spotify') {
-        el.innerHTML = `<iframe src="${esc(b.embed)}" height="${b.h}" loading="lazy" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" title="Canción"></iframe>`;
+        el.insertAdjacentHTML('beforeend', `<iframe src="${esc(b.embed)}" height="${b.h}" loading="lazy" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" title="Canción"></iframe>`);
       } else if (b.kind === 'youtube') {
-        el.innerHTML = `<div class="yt"><iframe src="${esc(b.embed)}" loading="lazy" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen title="Canción"></iframe></div>`;
+        el.insertAdjacentHTML('beforeend', `<div class="yt"><iframe src="${esc(b.embed)}" loading="lazy" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen title="Canción"></iframe></div>`);
       } else {
-        el.innerHTML = `<a class="link-btn" href="${esc(b.url)}" target="_blank" rel="noopener">♫ Escuchar canción</a>`;
+        el.insertAdjacentHTML('beforeend', `<a class="link-btn" href="${esc(b.url)}" target="_blank" rel="noopener">♫ Escuchar canción</a>`);
       }
-      if (b.caption) el.insertAdjacentHTML('beforeend', `<p class="cap-below">${esc(b.caption)}</p>`);
+      break;
+    case 'quote':
+      el.className = 'quote';
+      el.textContent = `«${b.text}»`;
       break;
     case 'voucher':
       el.className = 'voucher';
-      el.innerHTML = `<div class="v-label">Vale por</div><div class="v-text">${esc(b.text)}</div>`
+      el.innerHTML = `<span class="stamp">¡PROMETIDO!</span><div class="v-label">Vale por</div><div class="v-text">${esc(b.text)}</div>`
         + `<div class="v-note">${esc(b.note || `Canjeable cuando tú quieras · ${state.data.from || ''}`)}</div>`;
       break;
     case 'link':
@@ -420,7 +424,7 @@ function audioPlayer(b) {
   const total = b.dur ? `${Math.floor(b.dur / 60)}:${pad(b.dur % 60)}` : '';
   wrap.innerHTML = `<button class="play" aria-label="Reproducir">${ICON.play}</button>
     <div class="a-main"><div class="wave">${bars}</div>
-    <div class="a-meta"><span class="cap">${esc(b.caption || 'Nota de voz')}</span><span class="time">0:00${total ? ` / ${total}` : ''}</span></div></div>`;
+    <div class="a-meta"><span class="cap">${esc(b.caption || (state.data.from ? `Nota de voz de ${state.data.from}` : 'Nota de voz'))}</span><span class="time">0:00${total ? ` / ${total}` : ''}</span></div></div>`;
   const audio = new Audio();
   audio.preload = 'auto';
   const btn = $('.play', wrap);
@@ -571,6 +575,7 @@ function enterCalendar() {
   $('#intro').textContent = d.intro || '';
   $('#eyebrow').textContent = `Calendario de Adviento · ${state.pub.year}`;
   $('#signature').textContent = d.from ? `Con todo mi cariño, ${d.from}` : '';
+  if (d.from) { $('#made-by').textContent = `Hecho por ${d.from} ♥`; $('#made-by').hidden = false; }
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   $('#install-tip').hidden = !!standalone;
   show('home');
@@ -597,26 +602,44 @@ async function main() {
   }
   const keyName = `adv-key-${state.pub.salt}`;
   const saved = store.get(keyName);
+  let unlocked = false;
   if (saved) {
     try {
       await tryUnlock(b64.from(saved));
-      return enterCalendar();
+      unlocked = true;
     } catch { store.del(keyName); }
   }
 
-  if (state.pub.hint) { $('#lock-hint').textContent = state.pub.hint; $('#lock-hint').hidden = false; }
+  // Pantalla de bienvenida «Para X · Y te ha hecho un calendario · ÁBRELO».
+  // Con la contraseña ya guardada, se muestra una vez al día (sin pedir nada).
+  const z = nowParts();
+  const todayKey = `${z.y}-${z.mo}-${z.d}`;
+  if (unlocked && (store.get('adv-splash') === todayKey || (isLocal && params.has('directo')))) return enterCalendar();
+
+  if (state.pub.to) $('#lock-to').textContent = state.pub.to;
+  if (state.pub.from) $('#lock-from').textContent = `${state.pub.from} te ha hecho un calendario`;
+  const pw = $('#pw');
+  pw.hidden = unlocked;
+  if (!unlocked && state.pub.hint) { $('#lock-hint').textContent = state.pub.hint; $('#lock-hint').hidden = false; }
   show('lock');
   const form = $('#lock-form');
   form.onsubmit = async (e) => {
     e.preventDefault();
     const btn = $('button', form);
+    if (unlocked) {
+      store.set('adv-splash', todayKey);
+      confetti(90);
+      return enterCalendar();
+    }
+    if (!pw.value.trim()) { pw.focus(); return; }
     btn.disabled = true;
-    btn.textContent = 'Abriendo…';
+    btn.textContent = 'ABRIENDO…';
     $('#lock-error').textContent = '';
     try {
-      const raw = await deriveKey($('#pw').value);
+      const raw = await deriveKey(pw.value);
       await tryUnlock(raw);
       store.set(keyName, b64.to(raw));
+      store.set('adv-splash', todayKey);
       confetti(120);
       enterCalendar();
     } catch {
@@ -626,10 +649,10 @@ async function main() {
       $('.lock-card').classList.add('shake');
     } finally {
       btn.disabled = false;
-      btn.textContent = 'Abrir';
+      btn.textContent = 'ÁBRELO';
     }
   };
-  $('#pw').focus();
+  if (!unlocked) pw.focus();
 }
 
 main();

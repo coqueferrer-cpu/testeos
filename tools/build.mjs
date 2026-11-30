@@ -120,6 +120,7 @@ const mediaPath = (p) => {
 
 async function block(b, where) {
   if (b.texto != null) return { t: 'text', text: String(b.texto) };
+  if (b.frase != null) return { t: 'quote', text: String(b.frase) };
   if (b.foto) return { t: 'img', ...(await processImage(mediaPath(b.foto))), caption: b.pie ?? '' };
   if (b.audio) return { t: 'audio', ...(await processAudio(mediaPath(b.audio))), caption: b.pie ?? '' };
   if (b.video) return { t: 'video', ...(await processVideo(mediaPath(b.video))), caption: b.pie ?? '' };
@@ -159,8 +160,21 @@ const content = {
 await writeFile(path.join(OUT, 'contenido.bin'), encrypt(Buffer.from(JSON.stringify(content))));
 await writeFile(
   pubPath,
-  JSON.stringify({ v: 1, salt: salt.toString('base64'), iter: ITER, hint: cfg.pista ?? '', year: cfg.año, tz: cfg.zona ?? 'Europe/Madrid', days: DAYS }, null, 2) + '\n',
+  JSON.stringify({ v: 1, salt: salt.toString('base64'), iter: ITER, to: cfg.para ?? '', from: cfg.de ?? '', hint: cfg.pista ?? '', year: cfg.año, tz: cfg.zona ?? 'Europe/Madrid', days: DAYS }, null, 2) + '\n',
 );
+
+// Título y vista previa de WhatsApp: «Para Nombre ❤️ · Ábrelo cada mañana 🎁»
+const htmlPath = path.join(ROOT, 'docs', 'index.html');
+const attr = (v) => v.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+const title = cfg.para ? `Para ${cfg.para} ❤️` : 'Un regalo para ti 🎁';
+const desc = cfg.de ? `${cfg.de} te ha hecho un calendario. Ábrelo cada mañana 🎁` : 'Ábrelo cada mañana 🎁';
+let html = await readFile(htmlPath, 'utf8');
+html = html
+  .replace(/<title>[^<]*<\/title>/, `<title>${attr(title)}</title>`)
+  .replace(/(<meta property="og:title" content=")[^"]*/, `$1${attr(title)}`)
+  .replace(/(<meta property="og:description" content=")[^"]*/, `$1${attr(desc)}`)
+  .replace(/(<meta name="description" content=")[^"]*/, `$1${attr(desc)}`);
+await writeFile(htmlPath, html);
 
 console.log(`✔ Calendario cifrado en docs/data/ (${written.size} ficheros de medios)`);
 console.log(missing.length ? `  Días sin contenido todavía: ${missing.join(', ')}` : '  ¡Los 24 días tienen contenido!');

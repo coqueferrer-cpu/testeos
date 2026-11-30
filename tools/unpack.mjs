@@ -41,6 +41,7 @@ for (const [d, day] of Object.entries(data.days)) {
     k++;
     const base = `d${String(d).padStart(2, '0')}-${k}`;
     if (b.t === 'text') contenido.push({ texto: b.text });
+    else if (b.t === 'quote') contenido.push({ frase: b.text });
     else if (b.t === 'img') contenido.push({ foto: await save(b.src, `${base}.jpg`), pie: b.caption });
     else if (b.t === 'audio') contenido.push({ audio: await save(b.src, `${base}.m4a`), pie: b.caption });
     else if (b.t === 'video') contenido.push({ video: await save(b.src, `${base}.mp4`), pie: b.caption });

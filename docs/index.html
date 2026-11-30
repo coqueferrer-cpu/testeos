@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Un regalo para ti 🎁</title>
-  <meta name="description" content="Un calendario de Adviento hecho a mano. Cada día de diciembre se abre una puerta nueva.">
-  <meta property="og:title" content="Un regalo para ti 🎁">
-  <meta property="og:description" content="Cada día de diciembre se abre una puerta nueva.">
+  <title>Para Julia ❤️</title>
+  <meta name="description" content="Nacho te ha hecho un calendario. Ábrelo cada mañana 🎁">
+  <meta property="og:title" content="Para Julia ❤️">
+  <meta property="og:description" content="Nacho te ha hecho un calendario. Ábrelo cada mañana 🎁">
   <meta property="og:image" content="https://coqueferrer-cpu.github.io/testeos/og.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
@@ -45,13 +45,13 @@
           <path d="M60 38c-6-14-24-22-30-12-5 9 14 13 30 12zM60 38c6-14 24-22 30-12 5 9-14 13-30 12z" fill="#f0cf85" stroke="#d9a84e" stroke-width="2"/>
           <circle cx="60" cy="38" r="5" fill="#d9a84e"/>
         </svg>
-        <p class="eyebrow">Tienes un regalo</p>
-        <h1 class="lock-title">Algo especial <em>te espera</em></h1>
-        <p class="lock-text">Escribe la palabra secreta para abrirlo.</p>
+        <p class="eyebrow">Calendario de Adviento</p>
+        <h1 class="lock-title">Para <em id="lock-to">ti</em></h1>
+        <p class="lock-text" id="lock-from">Te han hecho un calendario</p>
         <form id="lock-form" autocomplete="off">
           <input id="pw" type="text" inputmode="text" autocapitalize="none" autocorrect="off" spellcheck="false"
-                 placeholder="Palabra secreta" aria-label="Palabra secreta" required>
-          <button type="submit" class="btn-gold">Abrir</button>
+                 placeholder="Palabra secreta" aria-label="Palabra secreta">
+          <button type="submit" class="btn-gold btn-big">ÁBRELO</button>
         </form>
         <p id="lock-hint" class="lock-hint" hidden></p>
         <p id="lock-error" class="lock-error" role="alert"></p>
@@ -68,6 +68,7 @@
       </header>
 
       <div class="cabinet">
+        <span id="made-by" class="made-by" hidden></span>
         <div id="grid" class="grid"></div>
       </div>
 
