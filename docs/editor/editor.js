@@ -6,7 +6,7 @@ const $ = (s, el = document) => el.querySelector(s);
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 const DATA = 'docs/data';
-const DEFAULT_REPO = { owner: 'coqueferrer-cpu', repo: 'testeos', branch: 'main' };
+const DEFAULT_REPO = { owner: 'coqueferrer-cpu', repo: 'testeos', branch: 'claude/daily-gift-app-s5r33h' };
 const params = new URLSearchParams(location.search);
 const MOCK = ['localhost', '127.0.0.1'].includes(location.hostname) && params.has('mock');
 
@@ -191,32 +191,60 @@ function todayNumber() {
 
 async function login(e) {
   e?.preventDefault();
+  const saved = JSON.parse(store.get('ed-repo') || '{}');
   const cfg = {
-    owner: $('#l-owner').value.trim() || DEFAULT_REPO.owner,
-    repo: $('#l-repo').value.trim() || DEFAULT_REPO.repo,
-    branch: $('#l-branch').value.trim() || DEFAULT_REPO.branch,
-    token: $('#l-token').value.trim(),
+    owner: $('#l-owner').value.trim() || saved.owner || DEFAULT_REPO.owner,
+    repo: $('#l-repo').value.trim() || saved.repo || DEFAULT_REPO.repo,
+    branch: $('#l-branch').value.trim() || saved.branch || DEFAULT_REPO.branch,
   };
   const pw = $('#l-pw').value;
+  const typedToken = $('#l-token').value.trim();
   $('#l-error').textContent = '';
-  loading('Conectando…');
+  loading('Abriendo…');
   try {
-    state.gh = MOCK ? new MockGitHub() : new GitHub(cfg);
-    state.pub = JSON.parse(dec.decode(await state.gh.readFile(`${DATA}/publico.json`)));
+    // 1) Comprobar la palabra secreta con la web publicada (no hace falta GitHub)
+    const site = async (f) => {
+      const r = await fetch(`../data/${f}`, { cache: 'no-cache' });
+      if (!r.ok) throw Object.assign(new Error(f), { status: r.status, site: true });
+      return new Uint8Array(await r.arrayBuffer());
+    };
+    state.pub = JSON.parse(dec.decode(await site('publico.json')));
     const raw = pw ? await deriveRaw(pw, state.pub) : b64from(store.get('ed-key') || '');
+    if (raw.length !== 32) throw Object.assign(new Error('pw'), { pw: true });
     state.key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
-    try {
-      state.data = JSON.parse(dec.decode(await decrypt(await state.gh.readFile(`${DATA}/contenido.bin`))));
-    } catch (err) {
-      if (err.status) throw err;
+    try { await decrypt(await site('contenido.bin')); } catch (err) {
+      if (err.site) throw err;
       throw Object.assign(new Error('pw'), { pw: true });
+    }
+
+    // 2) Clave de GitHub: la del campo (primera vez), la de este dispositivo o la guardada cifrada en la web
+    let token = typedToken || store.get('ed-token') || '';
+    if (!token && !MOCK) {
+      try { token = dec.decode(await decrypt(await site('editor.bin'))); } catch { /* aún no configurado */ }
+    }
+    if (!token && !MOCK) {
+      store.set('ed-key', b64to(raw));
+      $('#setup').hidden = false;
+      $('#l-pw').closest('label').hidden = true;
+      $('#login').hidden = false;
+      $('#l-token').focus();
+      return;
+    }
+
+    state.gh = MOCK ? new MockGitHub() : new GitHub({ ...cfg, token });
+    // 3) Leer la versión más reciente directamente de GitHub
+    state.pub = JSON.parse(dec.decode(await state.gh.readFile(`${DATA}/publico.json`)));
+    state.data = JSON.parse(dec.decode(await decrypt(await state.gh.readFile(`${DATA}/contenido.bin`))));
+    if (typedToken && !MOCK) {
+      loading('Guardando la conexión para la próxima vez…');
+      await state.gh.commit({ [`${DATA}/editor.bin`]: await encrypt(enc.encode(typedToken)) }, 'Configurar el editor');
     }
     state.rawKey = raw;
     state.hint = state.pub.hint || '';
     state.origNames = `${state.pub.to}|${state.pub.from}`;
     state.data.days ??= {};
-    store.set('ed-repo', JSON.stringify({ owner: cfg.owner, repo: cfg.repo, branch: cfg.branch }));
-    store.set('ed-token', cfg.token);
+    store.set('ed-repo', JSON.stringify(cfg));
+    store.set('ed-token', token);
     store.set('ed-key', b64to(raw));
     // Para que «Vista previa» funcione en este dispositivo
     store.set(`adv-key-${state.pub.salt}`, b64to(raw));
@@ -224,12 +252,18 @@ async function login(e) {
     enterEditor();
   } catch (err) {
     console.error(err);
+    if (err.status === 401 || err.status === 403 || err.status === 404) store.del('ed-token');
     $('#login').hidden = false;
     $('#l-error').textContent = err.pw ? 'La palabra secreta no es correcta.'
-      : err.status === 401 ? 'La clave de GitHub no es válida o ha caducado.'
-      : err.status === 404 ? 'No encuentro el repositorio o la rama (o la clave no tiene acceso a él).'
+      : err.site ? 'La web todavía no está publicada. Espera un par de minutos y vuelve a intentarlo.'
+      : err.status === 401 ? 'La clave de GitHub no es válida o ha caducado. Pega una nueva.'
+      : err.status === 404 ? 'La clave de GitHub no tiene acceso al repositorio «testeos».'
       : err.status === 403 ? 'La clave de GitHub no tiene permiso. Revisa «Contents: Read and write».'
       : 'No he podido conectar. Revisa la conexión e inténtalo de nuevo.';
+    if (err.status === 401 || err.status === 403 || err.status === 404) {
+      $('#setup').hidden = false;
+      $('#l-pw').closest('label').hidden = true;
+    }
   } finally {
     loading(null);
   }
@@ -238,7 +272,7 @@ async function login(e) {
 function logout() {
   if (state.dirty && !confirm('Tienes cambios sin publicar. ¿Salir igualmente?')) return;
   state.dirty = false;
-  for (const k of ['ed-token', 'ed-key', 'adv-editor']) store.del(k);
+  for (const k of ['ed-token', 'ed-key', 'adv-editor', 'ed-repo']) store.del(k);
   location.reload();
 }
 
@@ -755,13 +789,11 @@ addEventListener('beforeunload', (e) => { if (state.dirty) { e.preventDefault();
   $('#l-owner').value = repo.owner;
   $('#l-repo').value = repo.repo;
   $('#l-branch').value = repo.branch;
-  const token = store.get('ed-token');
-  if (token) $('#l-token').value = token;
-  if ((token || MOCK) && store.get('ed-key')) {
-    $('#l-pw').required = false;
+  if (store.get('ed-key')) {
     login();
   } else {
     loading(null);
     $('#login').hidden = false;
+    $('#l-pw').focus();
   }
 })();

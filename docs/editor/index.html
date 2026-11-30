@@ -24,33 +24,35 @@
       <h1>Editor del <em>calendario</em></h1>
       <p class="muted">Solo para ti. Aquí preparas las puertas y las publicas.</p>
 
-      <label>Palabra secreta del calendario
-        <input id="l-pw" type="text" autocapitalize="none" autocorrect="off" spellcheck="false" required>
-      </label>
-      <label>Clave de GitHub (token)
-        <input id="l-token" type="password" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="github_pat_…" required>
+      <label>Palabra secreta
+        <input id="l-pw" type="text" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="pony">
       </label>
 
-      <details class="help">
-        <summary>¿Cómo consigo la clave de GitHub?</summary>
-        <ol>
-          <li>Abre <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">github.com/settings/personal-access-tokens/new</a> (con tu cuenta iniciada).</li>
-          <li><b>Token name</b>: «Calendario». <b>Expiration</b>: elige una fecha después de Navidad (por ejemplo, 31 de enero).</li>
-          <li><b>Repository access</b>: «Only select repositories» → <b>testeos</b>.</li>
-          <li><b>Permissions</b> → Repository permissions → <b>Contents</b>: «Read and write».</li>
-          <li>Pulsa <b>Generate token</b>, cópialo y pégalo aquí. Se queda guardado en este dispositivo.</li>
-        </ol>
-        <p>Para editar también desde el móvil, pega la misma clave allí (mándatela a ti mismo) o crea otra igual.</p>
-      </details>
-
-      <details class="help">
-        <summary>Repositorio</summary>
-        <div class="repo-grid">
-          <label>Usuario <input id="l-owner"></label>
-          <label>Repositorio <input id="l-repo"></label>
-          <label class="wide">Rama <input id="l-branch"></label>
-        </div>
-      </details>
+      <div id="setup" hidden>
+        <p class="notice"><b>Solo la primera vez:</b> conecta el editor con tu GitHub para poder guardar.
+          Después, en cualquier móvil u ordenador, solo te pedirá la palabra secreta.</p>
+        <label>Clave de GitHub (token)
+          <input id="l-token" type="password" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="github_pat_…">
+        </label>
+        <details class="help" open>
+          <summary>Cómo conseguir la clave (2 minutos)</summary>
+          <ol>
+            <li>Abre <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">github.com/settings/personal-access-tokens/new</a>.</li>
+            <li><b>Token name</b>: «Calendario». <b>Expiration</b>: «Custom» → 31 de enero.</li>
+            <li><b>Repository access</b>: «Only select repositories» → <b>testeos</b>.</li>
+            <li><b>Permissions</b> → <b>Contents</b>: «Read and write».</li>
+            <li><b>Generate token</b>, cópialo y pégalo aquí arriba.</li>
+          </ol>
+        </details>
+        <details class="help">
+          <summary>Repositorio</summary>
+          <div class="repo-grid">
+            <label>Usuario <input id="l-owner"></label>
+            <label>Repositorio <input id="l-repo"></label>
+            <label class="wide">Rama <input id="l-branch"></label>
+          </div>
+        </details>
+      </div>
 
       <button class="btn primary big" type="submit">Entrar</button>
       <p id="l-error" class="error" role="alert"></p>
