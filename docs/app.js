@@ -76,7 +76,8 @@ async function decrypt(buf, key = state.key) {
 }
 
 async function fetchBin(path) {
-  const r = await fetch(`data/${path}`);
+  // contenido.bin cambia cuando se edita; los medios tienen nombre único y se pueden cachear
+  const r = await fetch(`data/${path}`, path.startsWith('m/') ? {} : { cache: 'no-cache' });
   if (!r.ok) throw new Error(`HTTP ${r.status} en ${path}`);
   return r.arrayBuffer();
 }
@@ -99,6 +100,8 @@ function media(path, mime) {
 
 const params = new URLSearchParams(location.search);
 const isLocal = ['localhost', '127.0.0.1'].includes(location.hostname);
+// Vista previa desde el editor (solo en el dispositivo donde se ha entrado al editor)
+const preview = store.get('adv-editor') && +params.get('ver') ? +params.get('ver') : 0;
 
 async function syncClock() {
   // Para que cambiar la hora del móvil no sirva para adelantarse 😉
@@ -373,7 +376,7 @@ function renderBlock(b, i) {
       fig.className = 'polaroid';
       fig.innerHTML = `<video controls playsinline preload="metadata"></video>${b.caption ? `<figcaption>${esc(b.caption)}</figcaption>` : ''}`;
       const v = $('video', fig);
-      media(b.poster, 'image/jpeg').then((u) => { v.poster = u; });
+      if (b.poster) media(b.poster, 'image/jpeg').then((u) => { v.poster = u; }).catch(() => {});
       media(b.src, b.mime).then((u) => { v.src = u; });
       el.append(fig);
       break;
@@ -583,6 +586,11 @@ function enterCalendar() {
   tick();
   setInterval(tick, 1000);
   addEventListener('visibilitychange', () => { if (!document.hidden) syncClock().then(tick); });
+  if (preview) {
+    $('#eyebrow').textContent = 'Vista previa del editor';
+    openSheet(preview);
+    return;
+  }
   const m = location.hash.match(/^#puerta-(\d+)$/);
   if (m && +m[1] <= state.unlocked) {
     history.replaceState(null, '', location.pathname + location.search);
@@ -614,7 +622,7 @@ async function main() {
   // Con la contraseña ya guardada, se muestra una vez al día (sin pedir nada).
   const z = nowParts();
   const todayKey = `${z.y}-${z.mo}-${z.d}`;
-  if (unlocked && (store.get('adv-splash') === todayKey || (isLocal && params.has('directo')))) return enterCalendar();
+  if (unlocked && (preview || store.get('adv-splash') === todayKey || (isLocal && params.has('directo')))) return enterCalendar();
 
   if (state.pub.to) $('#lock-to').textContent = state.pub.to;
   if (state.pub.from) $('#lock-from').textContent = `${state.pub.from} te ha hecho un calendario`;

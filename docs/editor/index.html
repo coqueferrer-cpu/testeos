@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Editor del calendario</title>
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#4a0f1a">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="../icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="../icon-180.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Editor">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;1,9..144,400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="editor.css">
+</head>
+<body>
+  <!-- Entrada -->
+  <section id="login" class="login" hidden>
+    <form id="login-form" class="login-card" autocomplete="off">
+      <img src="../icon.svg" alt="" width="64" height="64">
+      <h1>Editor del <em>calendario</em></h1>
+      <p class="muted">Solo para ti. Aquí preparas las puertas y las publicas.</p>
+
+      <label>Palabra secreta del calendario
+        <input id="l-pw" type="text" autocapitalize="none" autocorrect="off" spellcheck="false" required>
+      </label>
+      <label>Clave de GitHub (token)
+        <input id="l-token" type="password" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="github_pat_…" required>
+      </label>
+
+      <details class="help">
+        <summary>¿Cómo consigo la clave de GitHub?</summary>
+        <ol>
+          <li>Abre <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">github.com/settings/personal-access-tokens/new</a> (con tu cuenta iniciada).</li>
+          <li><b>Token name</b>: «Calendario». <b>Expiration</b>: elige una fecha después de Navidad (por ejemplo, 31 de enero).</li>
+          <li><b>Repository access</b>: «Only select repositories» → <b>testeos</b>.</li>
+          <li><b>Permissions</b> → Repository permissions → <b>Contents</b>: «Read and write».</li>
+          <li>Pulsa <b>Generate token</b>, cópialo y pégalo aquí. Se queda guardado en este dispositivo.</li>
+        </ol>
+        <p>Para editar también desde el móvil, pega la misma clave allí (mándatela a ti mismo) o crea otra igual.</p>
+      </details>
+
+      <details class="help">
+        <summary>Repositorio</summary>
+        <div class="repo-grid">
+          <label>Usuario <input id="l-owner"></label>
+          <label>Repositorio <input id="l-repo"></label>
+          <label class="wide">Rama <input id="l-branch"></label>
+        </div>
+      </details>
+
+      <button class="btn primary big" type="submit">Entrar</button>
+      <p id="l-error" class="error" role="alert"></p>
+    </form>
+  </section>
+
+  <!-- Editor -->
+  <section id="main" class="main" hidden>
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">Editor</p>
+        <h1 class="title">Calendario de <em id="t-to"></em></h1>
+      </div>
+      <div class="top-actions">
+        <a id="view-link" class="btn ghost" href="../" target="_blank" rel="noopener">Ver su calendario ↗</a>
+        <button id="logout" class="btn ghost" type="button">Salir</button>
+      </div>
+    </header>
+
+    <div class="layout">
+      <aside class="list-pane">
+        <div class="progress"><div class="bar"><i id="prog-bar"></i></div><span id="prog-text"></span></div>
+        <nav id="day-list" class="day-list"></nav>
+      </aside>
+      <section id="detail" class="detail-pane"></section>
+    </div>
+
+    <div class="savebar">
+      <span id="save-state" class="save-state">Todo publicado ✓</span>
+      <button id="publish" class="btn primary" type="button" disabled>Publicar cambios</button>
+    </div>
+  </section>
+
+  <div id="loading" class="loading"><div class="spinner"></div><p id="loading-text">Cargando…</p></div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <input id="file" type="file" hidden>
+
+  <script type="module" src="editor.js"></script>
+</body>
+</html>
