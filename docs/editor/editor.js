@@ -38,6 +38,7 @@ const KINDS = {
   voucher: { icon: '🎟️', label: 'Vale' },
   video: { icon: '🎬', label: 'Vídeo' },
   link: { icon: '🔗', label: 'Enlace' },
+  memory: { icon: '🧠', label: 'Juego de memoria' },
 };
 
 // ------------------------------------------------------------------ utilidades
@@ -131,14 +132,17 @@ class GitHub {
 
 // Para probar en local sin GitHub: lee de la web servida y guarda en memoria.
 class MockGitHub {
-  constructor() { this.mem = new Map(); }
+  constructor() {
+    this.mem = new Map();
+    for (const [p, b] of Object.entries(window.__mockSeed || {})) this.mem.set(p, Uint8Array.from(atob(b), (c) => c.charCodeAt(0)));
+  }
   async readFile(path) {
     if (this.mem.has(path)) return this.mem.get(path);
     const r = await fetch(`../${path.replace(/^docs\//, '')}`, { cache: 'no-store' });
     if (!r.ok) throw Object.assign(new Error('404'), { status: r.status });
     return new Uint8Array(await r.arrayBuffer());
   }
-  async listDir() { return []; }
+  async listDir(path) { return [...this.mem.keys()].filter((p) => p.startsWith(`${path}/`)); }
   async commit(files) {
     for (const [p, d] of Object.entries(files)) d === null ? this.mem.delete(p) : this.mem.set(p, d);
     window.__mockCommit = Object.fromEntries([...this.mem].map(([p, d]) => [p, b64to(d)]));
@@ -283,6 +287,7 @@ function enterEditor() {
   $('#main').hidden = false;
   $('#t-to').textContent = state.data.to || '';
   renderList();
+  loadReplies();
   const wide = matchMedia('(min-width: 900px)').matches;
   const t = todayNumber();
   if (wide) select(t >= 1 && t <= DAYS() ? Math.min(t + 1, DAYS()) : 1);
@@ -307,14 +312,22 @@ function renderList() {
   $('#prog-bar').style.width = `${(filled / DAYS()) * 100}%`;
   $('#prog-text').textContent = `${filled} de ${DAYS()} puertas listas`;
 
-  let html = `<button class="row ${state.sel === 'general' ? 'active' : ''}" data-sel="general">
+  const replies = state.replies || [];
+  const unseen = replies.length - (+store.get('ed-replies-seen') || 0);
+  let html = `<button class="row ${state.sel === 'replies' ? 'active' : ''}" data-sel="replies">
+      <span class="n gen" style="background:var(--red)">💌</span>
+      <span class="info"><div class="t">Mensajes de ${esc(state.data.to || 'ella')}</div><div class="s">${replies.length ? `${replies.length} ${replies.length === 1 ? 'respuesta' : 'respuestas'}` : 'Aquí verás lo que te responda en cada puerta'}</div></span>
+      ${unseen > 0 ? `<span class="st urgent">${unseen} nuevo${unseen === 1 ? '' : 's'}</span>` : ''}
+    </button>
+    <button class="row ${state.sel === 'general' ? 'active' : ''}" data-sel="general">
       <span class="n gen">✎</span>
       <span class="info"><div class="t">Textos generales</div><div class="s">Nombres, bienvenida, pista y mensaje final</div></span>
     </button>`;
   for (let d = 1; d <= DAYS(); d++) {
     const day = state.data.days[d];
     const blocks = day?.blocks || [];
-    const icons = [...new Set(blocks.map((b) => KINDS[b.t]?.icon))].join(' ');
+    const icons = [...new Set(blocks.map((b) => KINDS[b.t]?.icon)), day?.gate?.q ? '🔐' : null].filter(Boolean).join(' ');
+    const nr = replies.filter((r) => r.day === d).length;
     const ok = blocks.length > 0;
     const isToday = d === today;
     const open = d <= today;
@@ -324,7 +337,7 @@ function renderList() {
       <span class="n ${d === DAYS() ? 'gold' : ''}">${d}</span>
       <span class="info">
         <div class="t ${day?.title ? '' : 'empty'}">${esc(day?.title || (ok ? 'Sin título' : 'Por rellenar'))}</div>
-        <div class="s">${esc(dateLabel(d, { weekday: 'short', day: 'numeric', month: 'short' }))}${isToday ? ' · <span class="tag-today">hoy</span>' : open ? ' · ya abierta' : ''}${icons ? ` · ${icons}` : ''}</div>
+        <div class="s">${esc(dateLabel(d, { weekday: 'short', day: 'numeric', month: 'short' }))}${isToday ? ' · <span class="tag-today">hoy</span>' : open ? ' · ya abierta' : ''}${icons ? ` · ${icons}` : ''}${nr ? ` · 💌${nr}` : ''}</div>
       </span>${st}
     </button>`;
   }
@@ -335,7 +348,7 @@ $('#day-list').addEventListener('click', (e) => {
   const row = e.target.closest('[data-sel]');
   if (!row) return;
   const v = row.dataset.sel;
-  select(v === 'general' ? 'general' : +v);
+  select(v === 'general' || v === 'replies' ? v : +v);
 });
 
 function select(sel) {
@@ -356,6 +369,7 @@ function renderDetail() {
   const box = $('#detail');
   box.innerHTML = '';
   if (state.sel === 'general') return renderGeneral(box);
+  if (state.sel === 'replies') return renderReplies(box);
   const d = state.sel;
   const day = (state.data.days[d] ??= { title: '', blocks: [] });
   const today = todayNumber();
@@ -372,6 +386,13 @@ function renderDetail() {
     ${d <= today ? '<p class="notice">Esta puerta ya está abierta: si la cambias, ella verá la nueva versión.</p>' : ''}
     <div class="panel"><label style="margin:0">Título de la puerta
       <input data-f="title" value="${esc(day.title)}" placeholder="${d === DAYS() ? 'Feliz Navidad' : 'Ej.: Nuestro primer viaje'}"></label></div>
+    <details class="panel gate-panel" ${day.gate?.q ? 'open' : ''}>
+      <summary>🔐 Pregunta para abrir la puerta <span class="muted">(opcional)</span></summary>
+      <p class="hint" style="margin-top:8px">Antes de ver el contenido tendrá que acertar. Si falla 3 veces, podrá abrirla igualmente.</p>
+      <label>Pregunta<input data-gate="q" value="${esc(day.gate?.q || '')}" placeholder="¿Dónde nos dimos el primer beso?"></label>
+      <label>Respuestas válidas (separadas por comas)<input data-gate="a" value="${esc(day.gate?.a || '')}" placeholder="roma, fontana di trevi"></label>
+      <label style="margin:0">Pista (opcional)<input data-gate="hint" value="${esc(day.gate?.hint || '')}" placeholder="Fue en un viaje…"></label>
+    </details>
     <div id="blocks"></div>
     <div class="add">
       <p>Añadir a esta puerta</p>
@@ -385,8 +406,22 @@ function renderDetail() {
         <button class="btn" data-add="voucher">🎟️ Vale</button>
         <button class="btn" data-add="video">🎬 Vídeo</button>
         <button class="btn" data-add="link">🔗 Enlace</button>
+        <button class="btn" data-add="memory">🧠 Juego de memoria</button>
       </div>
-    </div>`;
+    </div>
+    <div id="day-replies"></div>`;
+  for (const el of box.querySelectorAll('[data-gate]')) {
+    el.oninput = () => {
+      day.gate ??= {};
+      day.gate[el.dataset.gate] = el.value;
+      setDirty();
+      renderListSoon();
+    };
+  }
+  const mine = (state.replies || []).filter((r) => r.day === d);
+  if (mine.length) {
+    $('#day-replies', box).innerHTML = `<div class="panel replies-panel"><p class="eyebrow" style="margin-bottom:8px">💌 Lo que te ha respondido</p>${mine.map(replyItem).join('')}</div>`;
+  }
   $('[data-f=title]', box).oninput = (e) => { day.title = e.target.value; setDirty(); renderListSoon(); };
   $('[data-act=back]', box).onclick = back;
   box.querySelector('.add').onclick = (e) => {
@@ -488,6 +523,30 @@ function blockCard(day, b, i) {
       body.append(img);
       (b._url ? Promise.resolve(b._url) : mediaUrl(b.thumb || b.src, 'image/jpeg')).then((u) => { img.src = u; }).catch(() => {});
       field('Pie de foto (opcional)', 'caption');
+      const l = document.createElement('label');
+      l.className = 'check';
+      l.innerHTML = '<input type="checkbox"> ✨ Rasca y gana: la foto sale tapada y tiene que rascarla con el dedo';
+      const cb = $('input', l);
+      cb.checked = !!b.scratch;
+      cb.onchange = () => { b.scratch = cb.checked; setDirty(); };
+      body.append(l);
+      break;
+    }
+    case 'memory': {
+      const g = document.createElement('div');
+      g.className = 'mem-prev';
+      for (const c of b.cards || []) {
+        const im = document.createElement('img');
+        im.alt = '';
+        g.append(im);
+        (c._url ? Promise.resolve(c._url) : mediaUrl(c.src, 'image/jpeg')).then((u) => { im.src = u; }).catch(() => {});
+      }
+      body.append(g);
+      const h = document.createElement('p');
+      h.className = 'hint';
+      h.textContent = `${(b.cards || []).length} fotos → ${(b.cards || []).length * 2} cartas. Tendrá que encontrar las parejas.`;
+      body.append(h);
+      field('Premio al terminar (opcional)', 'text', { placeholder: '¡Te has ganado un beso! 😘' });
       break;
     }
     case 'audio': {
@@ -573,6 +632,17 @@ async function addBlock(day, kind) {
     } else if (kind === 'audio') {
       const [f] = await pickFiles('audio/*,.m4a,.mp3,.ogg,.opus,.wav,.aac', false);
       if (f) push(await audioBlock(f, f.type || guessMime(f.name)));
+    } else if (kind === 'memory') {
+      const files = (await pickFiles('image/*', true)).slice(0, 8);
+      if (!files.length) return;
+      if (files.length < 3) throw new Error('Elige al menos 3 fotos (máximo 8) para el juego de memoria.');
+      const cards = [];
+      for (const [n, f] of files.entries()) {
+        loading(`Preparando foto ${n + 1} de ${files.length}…`);
+        const ib = await imageBlock(f);
+        cards.push({ _new: { src: ib._new.thumb }, _url: ib._url });
+      }
+      push({ t: 'memory', cards, text: '' });
     } else if (kind === 'video') {
       const [f] = await pickFiles('video/*', false);
       if (!f) return;
@@ -697,6 +767,46 @@ async function recordVoice(day) {
   renderList();
 }
 
+// ------------------------------------------------------------------ mensajes de ella
+
+async function loadReplies() {
+  try {
+    const paths = (await state.gh.listDir(`${DATA}/r`)).filter((p) => p.endsWith('.bin'));
+    const out = [];
+    for (const p of paths) {
+      try { out.push(JSON.parse(dec.decode(await decrypt(await state.gh.readFile(p))))); } catch { /* ignorar */ }
+    }
+    out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+    state.replies = out;
+  } catch (err) {
+    console.error(err);
+  }
+  renderList();
+  if (state.sel === 'replies' || typeof state.sel === 'number') renderDetail();
+}
+
+const whenFmt = new Intl.DateTimeFormat('es-ES', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Madrid' });
+function replyItem(r) {
+  const when = r.at ? whenFmt.format(new Date(r.at)) : '';
+  return `<div class="reply-item"><div class="ri-main">${r.heart ? '<span class="ri-heart">❤️</span> Te ha mandado un corazón' : esc(r.text)}</div>
+    <div class="ri-meta">Puerta ${r.day}${when ? ` · ${esc(when)}` : ''}</div></div>`;
+}
+
+function renderReplies(box) {
+  const list = state.replies || [];
+  store.set('ed-replies-seen', String(list.length));
+  box.innerHTML = `
+    <div class="detail-head">
+      <button class="btn back" data-act="back">←</button>
+      <div class="grow"><p class="eyebrow">Buzón</p><h2>Mensajes de ${esc(state.data.to || 'ella')}</h2></div>
+      <button class="btn" data-act="reload">↻ Actualizar</button>
+    </div>
+    <div class="panel replies-panel">${list.length ? list.map(replyItem).join('') : '<p class="muted" style="margin:0">Todavía no te ha respondido. Cuando lo haga desde una puerta, aparecerá aquí.</p>'}</div>`;
+  $('[data-act=back]', box).onclick = back;
+  $('[data-act=reload]', box).onclick = () => { loading('Buscando mensajes…'); loadReplies().finally(() => loading(null)); };
+  renderListSoon();
+}
+
 // ------------------------------------------------------------------ publicar
 
 function updateHtml(html, to, from) {
@@ -733,17 +843,38 @@ async function publish() {
           }
           pendingDone.push([b, clean]);
         }
+        if (b.t === 'memory') {
+          clean.cards = [];
+          for (const c of b.cards || []) {
+            const { _new: cn, _url: cu, ...cc } = c;
+            if (cn) {
+              const name = randName();
+              files[`${DATA}/m/${name}`] = await encrypt(cn.src);
+              cc.src = `m/${name}`;
+              pendingDone.push([c, cc]);
+            }
+            clean.cards.push(cc);
+          }
+        }
+        if (b.t === 'img' && !b.scratch) delete clean.scratch;
         blocks.push(clean);
       }
-      out.days[d] = { title: day.title || '', blocks };
+      const gate = day.gate?.q?.trim() && day.gate?.a?.trim() ? { q: day.gate.q.trim(), a: day.gate.a.trim(), hint: (day.gate.hint || '').trim() } : null;
+      out.days[d] = { title: day.title || '', blocks, ...(gate ? { gate } : {}) };
     }
     files[`${DATA}/contenido.bin`] = await encrypt(enc.encode(JSON.stringify(out)));
     const pub = { ...state.pub, to: state.data.to || '', from: state.data.from || '', hint: state.hint || '' };
+    if (state.gh.owner) pub.repo = { owner: state.gh.owner, repo: state.gh.repo, branch: state.gh.branch };
     files[`${DATA}/publico.json`] = enc.encode(JSON.stringify(pub, null, 2) + '\n');
 
     // Borrar medios que ya no se usan
     const used = new Set();
-    for (const day of Object.values(out.days)) for (const b of day.blocks) for (const k of ['src', 'thumb', 'poster']) if (b[k]) used.add(`${DATA}/${b[k]}`);
+    for (const day of Object.values(out.days)) {
+      for (const b of day.blocks) {
+        for (const k of ['src', 'thumb', 'poster']) if (b[k]) used.add(`${DATA}/${b[k]}`);
+        for (const c of b.cards || []) if (c.src) used.add(`${DATA}/${c.src}`);
+      }
+    }
     for (const p of await state.gh.listDir(`${DATA}/m`)) if (!used.has(p) && !(p in files)) files[p] = null;
 
     // Título y vista previa de WhatsApp si cambian los nombres

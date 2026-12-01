@@ -176,3 +176,17 @@ input:focus, textarea:focus { border-color: var(--gold); box-shadow: 0 0 0 3px r
   .title { font-size: 19px; }
   .detail-head h2 { font-size: 22px; }
 }
+
+/* ---------- novedades ---------- */
+.gate-panel summary { cursor: pointer; font-weight: 700; color: var(--wine-700); }
+.gate-panel[open] summary { margin-bottom: 4px; }
+label.check { display: flex; gap: 10px; align-items: flex-start; font-weight: 500; color: var(--ink); font-size: 14px; margin: 4px 0 0; cursor: pointer; }
+label.check input { width: 20px; height: 20px; margin: 0; flex: none; accent-color: var(--red); }
+.mem-prev { display: grid; grid-template-columns: repeat(auto-fill, minmax(70px, 1fr)); gap: 6px; margin: 0 0 10px; }
+.mem-prev img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 8px; background: #f2ebe2; }
+.replies-panel { display: flex; flex-direction: column; gap: 0; }
+.reply-item { padding: 10px 0; border-bottom: 1px solid var(--line); }
+.reply-item:last-child { border-bottom: 0; }
+.ri-main { font-size: 16px; line-height: 1.45; white-space: pre-line; }
+.ri-heart { font-size: 20px; }
+.ri-meta { margin-top: 3px; font-size: 12.5px; color: var(--muted); }

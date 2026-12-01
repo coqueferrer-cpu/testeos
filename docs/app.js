@@ -83,7 +83,7 @@ async function fetchBin(path) {
 }
 
 async function tryUnlock(raw) {
-  const key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
+  const key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
   const plain = await decrypt(await fetchBin('contenido.bin'), key); // lanza si la clave no es correcta
   state.key = key;
   state.data = JSON.parse(new TextDecoder().decode(plain));
@@ -181,8 +181,9 @@ function renderGrid() {
 }
 
 function firstImage(day) {
-  const blocks = state.data.days[day]?.blocks || [];
-  const b = blocks.find((x) => x.t === 'img' || x.t === 'video');
+  const d = state.data.days[day];
+  if (!d || (d.gate && !isSolved(day))) return null; // no destripar una puerta con pregunta
+  const b = (d.blocks || []).find((x, j) => (x.t === 'img' && !(x.scratch && !isScratched(day, j))) || x.t === 'video');
   return b && (b.thumb || b.poster);
 }
 
@@ -219,6 +220,7 @@ function refreshDoors() {
   }
   const opened = [...state.opened].filter((d) => d <= n).length;
   $('#progress').textContent = n ? `Has abierto ${opened} de ${state.pub.days} puertas` : '';
+  $('#album-foot').hidden = n < state.pub.days && !preview;
 }
 
 function tick() {
@@ -297,12 +299,16 @@ function openSheet(day, celebrate = false) {
         <h2 class="s-title" id="sheet-title">${esc(d?.title || (is24 ? 'El gran día' : `Puerta ${day}`))}</h2>
       </div>
     </header>`;
-  if (!d || !d.blocks.length) {
+  const gated = d?.gate && !isSolved(day);
+  if (gated) {
+    body.append(renderGate(day, d.gate));
+  } else if (!d || !d.blocks.length) {
     body.insertAdjacentHTML('beforeend', `<p class="empty-day">${esc(state.data.empty)}</p>`);
   } else {
     d.blocks.forEach((b, i) => body.append(renderBlock(b, i)));
   }
-  if (is24) body.append(renderFinale());
+  if (is24 && !gated) body.append(renderFinale());
+  if (!gated && !preview && d?.blocks?.length) body.append(renderReply(day));
 
   const prev = day - 1;
   const next = day + 1;
@@ -371,8 +377,12 @@ function renderBlock(b, i) {
       });
       img.onclick = () => openLightbox(img.src);
       el.append(fig);
+      if (b.scratch && !isScratched(state.current, i)) addScratch($('.ph', fig), state.current, i);
       break;
     }
+    case 'memory':
+      el.append(memoryGame(b, state.current, i));
+      break;
     case 'video': {
       const fig = document.createElement('figure');
       fig.className = 'polaroid';
@@ -483,7 +493,9 @@ function renderFinale() {
     <p class="f-sub">${state.pub.days} puertas, ${state.pub.days} recuerdos</p>
     ${state.data.finale ? `<p class="f-text">${esc(state.data.finale)}</p>` : ''}
     <div class="recap"></div>
-    ${vouchers.length ? `<div class="vouchers-mini">${vouchers.map((v) => `<span>🎟️ ${esc(v)}</span>`).join('')}</div>` : ''}`;
+    ${vouchers.length ? `<div class="vouchers-mini">${vouchers.map((v) => `<span>🎟️ ${esc(v)}</span>`).join('')}</div>` : ''}
+    <button class="btn-gold album-btn" type="button">📖 Nuestro álbum: guardar como PDF</button>`;
+  $('.album-btn', f).onclick = openAlbum;
   const recap = $('.recap', f);
   for (const it of items) {
     const btn = document.createElement('button');
@@ -588,6 +600,8 @@ function enterCalendar() {
   tick();
   setInterval(tick, 1000);
   addEventListener('visibilitychange', () => { if (!document.hidden) syncClock().then(tick); });
+  setupNotifications();
+  $('#album-foot').onclick = openAlbum;
   if (preview) {
     $('#eyebrow').textContent = 'Vista previa del editor';
     openSheet(preview);
@@ -664,5 +678,412 @@ async function main() {
   };
   if (!unlocked) pw.focus();
 }
+
+// ================================================================ novedades
+
+// ---------- escribir en GitHub desde su móvil (respuestas y avisos) ----------
+// La clave de GitHub está guardada cifrada con la palabra secreta en data/editor.bin.
+const REPO = { owner: 'coqueferrer-cpu', repo: 'testeos', branch: 'claude/daily-gift-app-s5r33h' };
+let ghToken = null;
+
+function toB64(u8) {
+  let s = '';
+  for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode(...u8.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+async function encryptBytes(u8) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, state.key, u8));
+  const out = new Uint8Array(12 + ct.length);
+  out.set(iv);
+  out.set(ct, 12);
+  return out;
+}
+
+async function ghPut(path, bytes, message) {
+  if (isLocal && params.has('simular')) { // pruebas locales: no se envía nada
+    (window.__ghPuts ??= []).push({ path, bytes: toB64(bytes) });
+    return;
+  }
+  ghToken ??= new TextDecoder().decode(await decrypt(await fetchBin('editor.bin')));
+  const r = { ...REPO, ...(state.pub.repo || {}) };
+  const res = await fetch(`https://api.github.com/repos/${r.owner}/${r.repo}/contents/${path}`, {
+    method: 'PUT',
+    headers: { Authorization: `Bearer ${ghToken}`, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message, content: toB64(bytes), branch: r.branch }),
+  });
+  if (!res.ok) throw new Error(`GitHub ${res.status}`);
+}
+
+const randId = () => [...crypto.getRandomValues(new Uint8Array(6))].map((b) => b.toString(16).padStart(2, '0')).join('');
+const jsonStore = (k, fallback) => { try { return JSON.parse(store.get(k)) ?? fallback; } catch { return fallback; } };
+
+// ---------- responder a cada puerta ----------
+function renderReply(day) {
+  const from = state.data.from || '';
+  const sent = jsonStore('adv-replies', {})[day] || [];
+  const box = document.createElement('section');
+  box.className = 'reply';
+  box.innerHTML = `
+    <p class="reply-title">¿Le dices algo a ${esc(from || 'él')}?</p>
+    <div class="reply-row">
+      <button class="heart-btn" type="button" aria-label="Mandar un corazón">❤️</button>
+      <textarea rows="2" placeholder="Escríbele aquí…" maxlength="2000"></textarea>
+    </div>
+    <button class="btn-gold reply-send" type="button">Enviar</button>
+    <ul class="reply-sent"></ul>`;
+  const list = $('.reply-sent', box);
+  const paint = () => {
+    const items = jsonStore('adv-replies', {})[day] || [];
+    list.innerHTML = items.map((r) => `<li>${r.heart ? '❤️' : esc(r.text)} <span>· enviado</span></li>`).join('');
+  };
+  paint();
+  const send = async (reply, btn) => {
+    btn.disabled = true;
+    try {
+      const at = new Date(Date.now() + state.offset).toISOString();
+      const payload = enc.encode(JSON.stringify({ day, ...reply, at }));
+      await ghPut(`docs/data/r/${pad(day)}-${Date.now()}-${randId()}.bin`, await encryptBytes(payload), `Respuesta a la puerta ${day}`);
+      const all = jsonStore('adv-replies', {});
+      (all[day] ??= []).push({ ...reply, at });
+      store.set('adv-replies', JSON.stringify(all));
+      paint();
+      return true;
+    } catch (err) {
+      console.error(err);
+      toast('No se ha podido enviar. Revisa la conexión e inténtalo otra vez.');
+      return false;
+    } finally {
+      btn.disabled = false;
+    }
+  };
+  const heart = $('.heart-btn', box);
+  heart.onclick = async () => {
+    heart.classList.remove('beat');
+    void heart.offsetWidth;
+    heart.classList.add('beat');
+    const r = heart.getBoundingClientRect();
+    confetti(18, { x: (r.left + r.width / 2) / innerWidth, y: r.top / innerHeight, small: true });
+    if (await send({ heart: true }, heart)) toast(`❤️ Le ha llegado tu corazón a ${from}`);
+  };
+  const ta = $('textarea', box);
+  $('.reply-send', box).onclick = async (e) => {
+    const text = ta.value.trim();
+    if (!text) { ta.focus(); return; }
+    if (await send({ text }, e.currentTarget)) { ta.value = ''; toast(`💌 Mensaje enviado a ${from}`); }
+  };
+  if (sent.length) box.classList.add('has-sent');
+  return box;
+}
+
+// ---------- puerta con pregunta ----------
+const solvedSet = () => new Set(jsonStore('adv-solved', []));
+function isSolved(day) { return solvedSet().has(day); }
+const normAnswer = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9ñ ]/g, ' ').replace(/\s+/g, ' ').trim();
+
+function renderGate(day, gate) {
+  const box = document.createElement('div');
+  box.className = 'gate';
+  box.innerHTML = `
+    <div class="gate-ic">🔐</div>
+    <p class="gate-label">Para abrir esta puerta, responde:</p>
+    <p class="gate-q">${esc(gate.q)}</p>
+    <form class="gate-form" autocomplete="off">
+      <input type="text" placeholder="Tu respuesta" autocapitalize="none" autocorrect="off" spellcheck="false" aria-label="Tu respuesta">
+      <button class="btn-gold" type="submit">Comprobar</button>
+    </form>
+    <p class="gate-msg" role="status"></p>
+    <div class="gate-extra"></div>`;
+  const answers = String(gate.a || '').split(/[,;\n]/).map(normAnswer).filter(Boolean);
+  let fails = 0;
+  const msg = $('.gate-msg', box);
+  const extra = $('.gate-extra', box);
+  const solve = () => {
+    const s = solvedSet();
+    s.add(day);
+    store.set('adv-solved', JSON.stringify([...s]));
+    confetti(110);
+    openSheet(day);
+    refreshDoors();
+  };
+  $('form', box).onsubmit = (e) => {
+    e.preventDefault();
+    const v = normAnswer($('input', box).value);
+    if (!v) return;
+    const ok = answers.some((a) => v === a || (a.length >= 3 && (` ${v} `).includes(` ${a} `)));
+    if (ok) return solve();
+    fails++;
+    box.classList.remove('shake');
+    void box.offsetWidth;
+    box.classList.add('shake');
+    msg.textContent = ['¡Casi! Prueba otra vez 😉', 'Mmm… no es eso. Piensa un poquito más 🤔', '¡Uy! Tampoco 🙈'][Math.min(fails - 1, 2)];
+    extra.innerHTML = '';
+    if (gate.hint && fails >= 1) {
+      const h = document.createElement('button');
+      h.type = 'button';
+      h.className = 'gate-link';
+      h.textContent = '💡 Ver pista';
+      h.onclick = () => { h.replaceWith(Object.assign(document.createElement('p'), { className: 'gate-hint', textContent: `Pista: ${gate.hint}` })); };
+      extra.append(h);
+    }
+    if (fails >= 3) {
+      const g = document.createElement('button');
+      g.type = 'button';
+      g.className = 'gate-link';
+      g.textContent = 'Me rindo, ábrela igualmente';
+      g.onclick = solve;
+      extra.append(g);
+    }
+  };
+  setTimeout(() => $('input', box)?.focus({ preventScroll: true }), 450);
+  return box;
+}
+
+// ---------- rasca y gana ----------
+const scratchKey = (day, i) => `${day}-${i}`;
+function isScratched(day, i) { return jsonStore('adv-scratch', []).includes(scratchKey(day, i)); }
+
+function addScratch(ph, day, i) {
+  const cv = document.createElement('canvas');
+  cv.className = 'scratch';
+  cv.setAttribute('aria-label', 'Rasca con el dedo para descubrir la foto');
+  ph.append(cv);
+  const hint = document.createElement('div');
+  hint.className = 'scratch-hint';
+  hint.textContent = '✨ Rasca con el dedo ✨';
+  ph.append(hint);
+  let ctx;
+  let done = false;
+  let moves = 0;
+  const paint = () => {
+    const w = ph.offsetWidth;
+    const h = ph.offsetHeight;
+    if (!w || !h) return requestAnimationFrame(paint);
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    cv.width = w * dpr;
+    cv.height = h * dpr;
+    ctx = cv.getContext('2d', { willReadFrequently: true });
+    ctx.scale(dpr, dpr);
+    const g = ctx.createLinearGradient(0, 0, w, h);
+    g.addColorStop(0, '#f6d98f');
+    g.addColorStop(0.5, '#d9a84e');
+    g.addColorStop(1, '#b9873a');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = 'rgba(255,255,255,.35)';
+    for (let k = 0; k < 140; k++) ctx.fillRect(Math.random() * w, Math.random() * h, 2, 2);
+    ctx.globalCompositeOperation = 'destination-out';
+  };
+  requestAnimationFrame(paint);
+  let last = null;
+  const scratchAt = (e) => {
+    if (!ctx || done) return;
+    const r = cv.getBoundingClientRect();
+    const p = { x: e.clientX - r.left, y: e.clientY - r.top };
+    ctx.lineWidth = 46;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo((last || p).x, (last || p).y);
+    ctx.lineTo(p.x, p.y);
+    ctx.stroke();
+    last = p;
+    hint.style.opacity = '0';
+    if (++moves % 8 === 0) checkCleared();
+  };
+  const checkCleared = () => {
+    const { data } = ctx.getImageData(0, 0, cv.width, cv.height);
+    let clear = 0;
+    let total = 0;
+    for (let k = 3; k < data.length; k += 4 * 37) { total++; if (data[k] < 40) clear++; }
+    if (clear / total > 0.5) {
+      done = true;
+      cv.classList.add('gone');
+      setTimeout(() => cv.remove(), 700);
+      hint.remove();
+      const list = jsonStore('adv-scratch', []);
+      list.push(scratchKey(day, i));
+      store.set('adv-scratch', JSON.stringify(list));
+      const rr = ph.getBoundingClientRect();
+      confetti(40, { x: (rr.left + rr.width / 2) / innerWidth, y: (rr.top + rr.height / 2) / innerHeight, small: true });
+      refreshDoors();
+    }
+  };
+  cv.addEventListener('pointerdown', (e) => { cv.setPointerCapture(e.pointerId); last = null; scratchAt(e); });
+  cv.addEventListener('pointermove', (e) => { if (e.buttons || e.pointerType === 'touch') scratchAt(e); });
+  cv.addEventListener('pointerup', () => { last = null; });
+}
+
+// ---------- juego de memoria ----------
+function memoryGame(b, day, i) {
+  const key = scratchKey(day, i);
+  const won = () => jsonStore('adv-memory', []).includes(key);
+  const wrap = document.createElement('div');
+  wrap.className = 'memory';
+  const cards = (b.cards || []).filter((c) => c.src);
+  const deck = cards.flatMap((c, k) => [k, k]);
+  for (let k = deck.length - 1; k > 0; k--) { const j = Math.floor(Math.random() * (k + 1)); [deck[k], deck[j]] = [deck[j], deck[k]]; }
+  wrap.innerHTML = `<p class="memory-title">🧠 Encuentra las parejas</p>
+    <div class="memory-grid" style="--cols:${deck.length <= 6 ? 3 : 4}"></div>
+    <p class="memory-moves"></p>
+    <div class="memory-prize" hidden></div>`;
+  const grid = $('.memory-grid', wrap);
+  const moves = $('.memory-moves', wrap);
+  const prize = $('.memory-prize', wrap);
+  const showPrize = () => {
+    prize.hidden = false;
+    prize.innerHTML = `<p class="mp-title">¡Lo has conseguido! 🎉</p>${b.text ? `<p class="mp-text">${esc(b.text)}</p>` : ''}`;
+  };
+  let open = [];
+  let found = 0;
+  let tries = 0;
+  let busy = false;
+  deck.forEach((k) => {
+    const c = document.createElement('button');
+    c.className = 'mcard';
+    c.dataset.k = k;
+    c.setAttribute('aria-label', 'Carta');
+    c.innerHTML = '<span class="mface mback"></span><span class="mface mfront"><img alt=""></span>';
+    media(cards[k].src, 'image/jpeg').then((u) => { $('img', c).src = u; }).catch(() => {});
+    grid.append(c);
+  });
+  if (won()) {
+    for (const c of grid.children) c.classList.add('flip', 'matched');
+    moves.textContent = '';
+    showPrize();
+    return wrap;
+  }
+  grid.onclick = (e) => {
+    const c = e.target.closest('.mcard');
+    if (!c || busy || c.classList.contains('flip')) return;
+    c.classList.add('flip');
+    open.push(c);
+    if (open.length < 2) return;
+    tries++;
+    moves.textContent = `${tries} ${tries === 1 ? 'intento' : 'intentos'}`;
+    const [a, z] = open;
+    open = [];
+    if (a.dataset.k === z.dataset.k) {
+      a.classList.add('matched');
+      z.classList.add('matched');
+      if (++found === cards.length) {
+        const list = jsonStore('adv-memory', []);
+        list.push(key);
+        store.set('adv-memory', JSON.stringify(list));
+        confetti(140);
+        setTimeout(showPrize, 400);
+      }
+    } else {
+      busy = true;
+      setTimeout(() => { a.classList.remove('flip'); z.classList.remove('flip'); busy = false; }, 850);
+    }
+  };
+  return wrap;
+}
+
+// ---------- álbum para guardar en PDF ----------
+async function openAlbum() {
+  closeSheet();
+  let al = $('#album');
+  if (!al) {
+    al = document.createElement('div');
+    al.id = 'album';
+    document.body.append(al);
+  }
+  const d = state.data;
+  const parts = [];
+  for (let day = 1; day <= state.pub.days; day++) {
+    const x = d.days[day];
+    if (!x?.blocks?.length) continue;
+    const blocks = x.blocks.map((b) => {
+      switch (b.t) {
+        case 'text': return `<p class="al-text">${esc(b.text)}</p>`;
+        case 'quote': return `<p class="al-quote">«${esc(b.text)}»</p>`;
+        case 'img': return `<figure class="al-img"><img data-src="${esc(b.src)}" alt="">${b.caption ? `<figcaption>${esc(b.caption)}</figcaption>` : ''}</figure>`;
+        case 'video': return b.poster ? `<figure class="al-img"><img data-src="${esc(b.poster)}" alt=""><figcaption>🎬 ${esc(b.caption || 'Vídeo')}</figcaption></figure>` : '<p class="al-note">🎬 Vídeo</p>';
+        case 'audio': return `<p class="al-note">🎙️ ${esc(b.caption || `Nota de voz de ${d.from || ''}`)}</p>`;
+        case 'song': return `<p class="al-note">🎵 ${esc(b.caption || 'Nuestra canción')}</p>`;
+        case 'voucher': return `<div class="al-voucher"><small>VALE POR</small>${esc(b.text)}</div>`;
+        case 'memory': return `<div class="al-mem">${(b.cards || []).map((c) => `<img data-src="${esc(c.src)}" alt="">`).join('')}</div>`;
+        case 'link': return `<p class="al-note">🔗 ${esc(b.text || b.url)}</p>`;
+        default: return '';
+      }
+    }).join('');
+    parts.push(`<section class="al-day"><header><span class="al-n">${day}</span><div><p class="al-date">${esc(dateLabel(day))}</p><h2>${esc(x.title || `Puerta ${day}`)}</h2></div></header>${blocks}</section>`);
+  }
+  al.innerHTML = `
+    <div class="album-bar">
+      <button class="btn-gold" id="al-print" type="button" disabled>Preparando…</button>
+      <button class="al-close" type="button" aria-label="Cerrar">✕</button>
+    </div>
+    <div class="al-page">
+      <div class="al-cover">
+        <p class="al-eyebrow">Diciembre ${state.pub.year}</p>
+        <h1>Nuestro <em>diciembre</em></h1>
+        <p class="al-sub">${esc(d.to || '')} &amp; ${esc(d.from || '')} · ${state.pub.days} puertas, ${state.pub.days} recuerdos</p>
+      </div>
+      ${parts.join('')}
+      ${d.finale ? `<section class="al-day al-final"><p class="al-text">${esc(d.finale)}</p><p class="al-sign">${esc(d.from || '')} ❤️</p></section>` : ''}
+    </div>`;
+  al.hidden = false;
+  document.body.classList.add('no-scroll', 'album-open');
+  $('.al-close', al).onclick = () => { al.hidden = true; document.body.classList.remove('no-scroll', 'album-open'); };
+  const imgs = [...al.querySelectorAll('img[data-src]')];
+  await Promise.all(imgs.map((im) => media(im.dataset.src, 'image/jpeg')
+    .then((u) => new Promise((res) => { im.onload = im.onerror = res; im.src = u; }))
+    .catch(() => im.remove())));
+  const btn = $('#al-print', al);
+  btn.disabled = false;
+  btn.textContent = '📄 Guardar como PDF';
+  btn.onclick = () => window.print();
+}
+
+// ---------- avisos diarios en el móvil ----------
+const VAPID_PUBLIC = 'BOLrubivcq_OKL4G1woxWju3kf0vq0pMfc7hRUgn-_TGXZZstd47MhfDDt4n5tRy1_YLWEY-tU4J_SvRmxeYXQM';
+const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+
+function setupNotifications() {
+  const btn = $('#notify-btn');
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if (preview) { btn.hidden = true; return; }
+  const on = store.get('adv-push') && typeof Notification !== 'undefined' && Notification.permission === 'granted';
+  btn.hidden = false;
+  btn.textContent = on ? '🔔 Avisos activados' : '🔔 Avísame cada mañana';
+  btn.classList.toggle('on', !!on);
+  btn.onclick = on ? () => toast('Ya te aviso cada mañana cuando se abra una puerta nueva ❤️') : enableNotifications;
+}
+
+async function enableNotifications() {
+  const supported = 'serviceWorker' in navigator && 'PushManager' in window && typeof Notification !== 'undefined';
+  if (isIOS && !isStandalone()) {
+    $('#ios-tip').hidden = false;
+    $('#ios-tip').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    return;
+  }
+  if (!supported) { toast('Este navegador no permite avisos. Prueba desde Chrome o Safari.'); return; }
+  const btn = $('#notify-btn');
+  btn.disabled = true;
+  try {
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') { toast('Sin permiso no puedo avisarte. Puedes activarlo en los ajustes del móvil.'); return; }
+    const reg = await navigator.serviceWorker.register('sw.js');
+    await navigator.serviceWorker.ready;
+    const key = Uint8Array.from(atob(VAPID_PUBLIC.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+    const sub = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+    const id = store.get('adv-push') || randId();
+    await ghPut(`push/subs/${id}.bin`, await encryptBytes(enc.encode(JSON.stringify(sub))), 'Activar avisos');
+    store.set('adv-push', id);
+    $('#ios-tip').hidden = true;
+    toast('🔔 ¡Listo! Cada mañana te avisaré cuando se abra una puerta nueva');
+    setupNotifications();
+  } catch (err) {
+    console.error(err);
+    toast('No he podido activar los avisos. Inténtalo otra vez en un rato.');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 
 main();

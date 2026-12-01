@@ -1,0 +1,25 @@
+name: Avisos diarios del calendario
+
+on:
+  schedule:
+    # 07:23 UTC = 08:23 en España (horario de invierno). GitHub puede retrasarlo unos minutos.
+    - cron: '23 7 * * *'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  avisar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Instalar web-push
+        run: npm install --no-save --prefix push web-push@3.6.7
+      - name: Enviar avisos
+        run: node push/enviar.mjs
+        env:
+          CALENDARIO_PALABRA: ${{ secrets.CALENDARIO_PALABRA }}
