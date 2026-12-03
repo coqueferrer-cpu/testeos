@@ -8,7 +8,8 @@ Web privada con 24 puertas: cada día de diciembre, a las 00:00 (hora de España
 - `docs/editor/`: **el editor** (móvil y ordenador). Lee y escribe el contenido cifrado directamente en
   este repositorio con un token personal de GitHub (Contents: read & write) que solo se guarda en tu navegador.
   Cada «Publicar» es un commit; GitHub Pages lo publica en 1-2 minutos.
-- `push/` y `.github/workflows/avisos.yml`: aviso diario al móvil («🎁 Ya puedes abrir la puerta N»).
+- `push/` y `.github/workflows/avisos.yml`: avisos al móvil. Por la mañana a ella («🎁 Ya puedes abrir la puerta N») y por la noche a ti, solo si la puerta de mañana está vacía («⚠️ La puerta N aún no tiene nada»; se activa en el editor → «Recordatorios para ti»). Necesitan el secreto `CALENDARIO_PALABRA` = la palabra secreta.
+- `docs/data/o/`: cuándo abre cada puerta (cifrado). El editor lo enseña en cada día («👀 La abrió hoy a las 8:41»).
   Necesita el secreto de Actions `CALENDARIO_PALABRA` (la palabra secreta). La clave de envío y los móviles
   suscritos están cifrados con ella.
 - `docs/data/r/`: respuestas de ella a cada puerta (cifradas). Se leen en el buzón del editor.

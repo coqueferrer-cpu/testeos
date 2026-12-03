@@ -2,9 +2,17 @@ name: Avisos diarios del calendario
 
 on:
   schedule:
-    # 07:23 UTC = 08:23 en España (horario de invierno). GitHub puede retrasarlo unos minutos.
-    - cron: '23 7 * * *'
-  workflow_dispatch: {}
+    # Por la mañana, a ella: 06:17 UTC = 07:17 en España (GitHub a veces lo retrasa un rato).
+    - cron: '17 6 * * *'
+    # Por la noche, a ti, solo si la puerta de mañana está vacía: 19:07 UTC = 20:07 en España.
+    - cron: '7 19 * * *'
+  workflow_dispatch:
+    inputs:
+      modo:
+        description: 'aviso (a ella, puerta de hoy) o recordatorio (a ti, si mañana está vacía)'
+        type: choice
+        options: [aviso, recordatorio]
+        default: aviso
 
 permissions:
   contents: read
@@ -13,13 +21,14 @@ jobs:
   avisar:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
-          node-version: 20
+          node-version: 22
       - name: Instalar web-push
         run: npm install --no-save --prefix push web-push@3.6.7
       - name: Enviar avisos
         run: node push/enviar.mjs
         env:
+          MODO: ${{ github.event.schedule == '7 19 * * *' && 'recordatorio' || inputs.modo || 'aviso' }}
           CALENDARIO_PALABRA: ${{ secrets.CALENDARIO_PALABRA }}

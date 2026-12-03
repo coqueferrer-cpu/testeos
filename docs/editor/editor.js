@@ -290,7 +290,11 @@ function enterEditor() {
   loadReplies();
   const wide = matchMedia('(min-width: 900px)').matches;
   const t = todayNumber();
-  if (wide) select(t >= 1 && t <= DAYS() ? Math.min(t + 1, DAYS()) : 1);
+  const m = location.hash.match(/^#puerta-(\d+)$/);
+  if (m && +m[1] >= 1 && +m[1] <= DAYS()) {
+    history.replaceState(null, '', location.pathname + location.search);
+    select(+m[1]);
+  } else if (wide) select(t >= 1 && t <= DAYS() ? Math.min(t + 1, DAYS()) : 1);
 }
 
 function setDirty(v = true) {
@@ -322,6 +326,11 @@ function renderList() {
     <button class="row ${state.sel === 'general' ? 'active' : ''}" data-sel="general">
       <span class="n gen">✎</span>
       <span class="info"><div class="t">Textos generales</div><div class="s">Nombres, bienvenida, pista y mensaje final</div></span>
+    </button>
+    <button class="row ${state.sel === 'avisos' ? 'active' : ''}" data-sel="avisos">
+      <span class="n gen" style="background:var(--gold);color:var(--wine-800)">🔔</span>
+      <span class="info"><div class="t">Recordatorios para ti</div><div class="s">Un aviso por la noche si la puerta de mañana está vacía</div></span>
+      ${pushOn() ? '<span class="st ok">Activados</span>' : ''}
     </button>`;
   for (let d = 1; d <= DAYS(); d++) {
     const day = state.data.days[d];
@@ -337,7 +346,7 @@ function renderList() {
       <span class="n ${d === DAYS() ? 'gold' : ''}">${d}</span>
       <span class="info">
         <div class="t ${day?.title ? '' : 'empty'}">${esc(day?.title || (ok ? 'Sin título' : 'Por rellenar'))}</div>
-        <div class="s">${esc(dateLabel(d, { weekday: 'short', day: 'numeric', month: 'short' }))}${isToday ? ' · <span class="tag-today">hoy</span>' : open ? ' · ya abierta' : ''}${icons ? ` · ${icons}` : ''}${nr ? ` · 💌${nr}` : ''}</div>
+        <div class="s">${esc(dateLabel(d, { weekday: 'short', day: 'numeric', month: 'short' }))}${isToday ? ' · <span class="tag-today">hoy</span>' : ''}${open ? ` · ${seenShort(d)}` : ''}${icons ? ` · ${icons}` : ''}${nr ? ` · 💌${nr}` : ''}</div>
       </span>${st}
     </button>`;
   }
@@ -348,7 +357,7 @@ $('#day-list').addEventListener('click', (e) => {
   const row = e.target.closest('[data-sel]');
   if (!row) return;
   const v = row.dataset.sel;
-  select(v === 'general' || v === 'replies' ? v : +v);
+  select(['general', 'replies', 'avisos'].includes(v) ? v : +v);
 });
 
 function select(sel) {
@@ -370,6 +379,7 @@ function renderDetail() {
   box.innerHTML = '';
   if (state.sel === 'general') return renderGeneral(box);
   if (state.sel === 'replies') return renderReplies(box);
+  if (state.sel === 'avisos') return renderPush(box);
   const d = state.sel;
   const day = (state.data.days[d] ??= { title: '', blocks: [] });
   const today = todayNumber();
@@ -383,7 +393,8 @@ function renderDetail() {
       </div>
       <a class="btn" href="../?ver=${d}" target="_blank" rel="noopener">Vista previa ↗</a>
     </div>
-    ${d <= today ? '<p class="notice">Esta puerta ya está abierta: si la cambias, ella verá la nueva versión.</p>' : ''}
+    ${d <= today ? `<p class="seen ${state.opens?.[d] ? '' : 'not'}">${seenLong(d)}</p>
+    <p class="notice">Esta puerta ya está abierta: si la cambias, ella verá la nueva versión.</p>` : ''}
     <div class="panel"><label style="margin:0">Título de la puerta
       <input data-f="title" value="${esc(day.title)}" placeholder="${d === DAYS() ? 'Feliz Navidad' : 'Ej.: Nuestro primer viaje'}"></label></div>
     <details class="panel gate-panel" ${day.gate?.q ? 'open' : ''}>
@@ -769,18 +780,30 @@ async function recordVoice(day) {
 
 // ------------------------------------------------------------------ mensajes de ella
 
+async function readAll(dir) {
+  const paths = (await state.gh.listDir(`${DATA}/${dir}`)).filter((p) => p.endsWith('.bin'));
+  const out = await Promise.all(paths.map(async (p) => {
+    try { return JSON.parse(dec.decode(await decrypt(await state.gh.readFile(p)))); } catch { return null; }
+  }));
+  return out.filter(Boolean);
+}
+
 async function loadReplies() {
-  try {
-    const paths = (await state.gh.listDir(`${DATA}/r`)).filter((p) => p.endsWith('.bin'));
-    const out = [];
-    for (const p of paths) {
-      try { out.push(JSON.parse(dec.decode(await decrypt(await state.gh.readFile(p))))); } catch { /* ignorar */ }
-    }
-    out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
-    state.replies = out;
-  } catch (err) {
-    console.error(err);
-  }
+  await Promise.all([
+    readAll('r').then((out) => {
+      out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+      state.replies = out;
+    }).catch((err) => console.error(err)),
+    // Cuándo ha abierto cada puerta: nos quedamos con la primera vez
+    readAll('o').then((out) => {
+      const m = {};
+      for (const o of out.flatMap((x) => x.opens || [])) {
+        const cur = m[o.day];
+        if (!cur || (o.at && (!cur.at || o.at < cur.at))) m[o.day] = { at: o.at };
+      }
+      state.opens = m;
+    }).catch((err) => console.error(err)),
+  ]);
   renderList();
   if (state.sel === 'replies' || typeof state.sel === 'number') renderDetail();
 }
@@ -790,6 +813,110 @@ function replyItem(r) {
   const when = r.at ? whenFmt.format(new Date(r.at)) : '';
   return `<div class="reply-item"><div class="ri-main">${r.heart ? '<span class="ri-heart">❤️</span> Te ha mandado un corazón' : esc(r.text)}</div>
     <div class="ri-meta">Puerta ${r.day}${when ? ` · ${esc(when)}` : ''}</div></div>`;
+}
+
+// ------------------------------------------------------------------ cuándo abre cada puerta
+
+const madridDay = (t) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Madrid' }).format(new Date(t));
+const hourFmt = new Intl.DateTimeFormat('es-ES', { hour: 'numeric', minute: '2-digit', timeZone: 'Europe/Madrid' });
+const dayFmt = new Intl.DateTimeFormat('es-ES', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Europe/Madrid' });
+const doorDate = (d) => `${state.pub.year}-12-${String(d).padStart(2, '0')}`;
+
+function seenShort(d) {
+  const o = state.opens?.[d];
+  if (!state.opens) return 'ya abierta';
+  if (!o) return '<span class="tag-unseen">sin abrir aún</span>';
+  if (!o.at) return '👀 abierta';
+  const same = madridDay(o.at) === doorDate(d);
+  return `👀 ${same ? '' : `${new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'short', timeZone: 'Europe/Madrid' }).format(new Date(o.at))}, `}${hourFmt.format(new Date(o.at))}`;
+}
+
+function seenLong(d) {
+  const o = state.opens?.[d];
+  const who = esc(state.data.to || 'Ella');
+  if (!state.opens) return '👀 Comprobando si la ha abierto…';
+  if (!o) return `🙈 ${who} todavía no la ha abierto.`;
+  if (!o.at) return `👀 ${who} ya la ha abierto.`;
+  const t = new Date(o.at);
+  const today = madridDay(Date.now());
+  const yest = madridDay(Date.now() - 864e5);
+  const when = madridDay(t) === today ? 'hoy' : madridDay(t) === yest ? 'ayer' : `el ${dayFmt.format(t)}`;
+  return `👀 ${who} la abrió ${when} a las ${hourFmt.format(t)}.`;
+}
+
+// ------------------------------------------------------------------ recordatorios para él
+
+const VAPID_PUBLIC = 'BOLrubivcq_OKL4G1woxWju3kf0vq0pMfc7hRUgn-_TGXZZstd47MhfDDt4n5tRy1_YLWEY-tU4J_SvRmxeYXQM';
+const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const pushOn = () => !!store.get('ed-push') && typeof Notification !== 'undefined' && Notification.permission === 'granted';
+
+function renderPush(box) {
+  const on = pushOn();
+  const needsInstall = isIOS && !isStandalone();
+  box.innerHTML = `
+    <div class="detail-head">
+      <button class="btn back" data-act="back">←</button>
+      <div class="grow"><p class="eyebrow">Para que no se te pase ningún día</p><h2>Recordatorios para ti</h2></div>
+    </div>
+    <div class="panel">
+      <p style="margin-top:0">Cada noche, sobre las <strong>20:00</strong>, miro la puerta del día siguiente. Si está vacía, te llega a este móvil:</p>
+      <div class="push-demo"><img src="../icon-192.png" alt=""><div><strong>⚠️ La puerta 9 aún no tiene nada</strong><span>Se abre esta noche a las 00:00 y todavía está vacía. Toca para rellenarla ✍️</span></div></div>
+      <p class="muted" style="font-size:14px">Si la puerta ya tiene algo, no te molesto. Al tocar el aviso se abre el editor en esa puerta.</p>
+      ${needsInstall ? `<div class="ios-steps"><strong>En el iPhone, primero:</strong><ol>
+        <li>Toca <strong>Compartir</strong> (el cuadrado con la flecha ↑).</li>
+        <li>Elige <strong>Añadir a pantalla de inicio</strong>.</li>
+        <li>Abre el editor desde el icono nuevo y vuelve aquí.</li></ol></div>` : ''}
+      <div class="push-actions">
+        ${on ? '<span class="st ok" style="font-size:14px;padding:6px 12px">✓ Activados en este dispositivo</span><button class="btn" data-act="test">Probar aviso</button>'
+          : `<button class="btn primary" data-act="enable" ${needsInstall ? 'disabled' : ''}>🔔 Activar en este dispositivo</button>`}
+      </div>
+    </div>`;
+  $('[data-act=back]', box).onclick = back;
+  const en = $('[data-act=enable]', box);
+  if (en) en.onclick = () => enablePush(en);
+  const test = $('[data-act=test]', box);
+  if (test) test.onclick = () => showTest();
+}
+
+async function showTest(title = '🔔 Así te llegarán los recordatorios', body = 'Por la noche, solo si la puerta del día siguiente está vacía.') {
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    await reg.showNotification(title, { body, icon: '../icon-192.png', badge: '../icon-192.png', tag: 'editor' });
+  } catch (err) {
+    console.error(err);
+    toast('No he podido mostrar el aviso de prueba.');
+  }
+}
+
+async function enablePush(btn) {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || typeof Notification === 'undefined') {
+    toast('Este navegador no permite avisos. Prueba desde Chrome, o en el iPhone desde el icono de la pantalla de inicio.', 5000);
+    return;
+  }
+  btn.disabled = true;
+  loading('Activando avisos…');
+  try {
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') { toast('Sin permiso no puedo avisarte. Puedes darlo en los ajustes del navegador.', 5000); return; }
+    const reg = await navigator.serviceWorker.register('../sw.js');
+    await navigator.serviceWorker.ready;
+    const key = Uint8Array.from(atob(VAPID_PUBLIC.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+    const sub = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+    const id = store.get('ed-push') || randName().replace('.bin', '');
+    await state.gh.commit({ [`push/admin/${id}.bin`]: await encrypt(enc.encode(JSON.stringify(sub))) }, 'Activar recordatorios del editor');
+    store.set('ed-push', id);
+    toast('🔔 ¡Listo! Te avisaré si alguna noche falta la puerta del día siguiente', 4500);
+    showTest('🔔 Recordatorios activados', 'Así te avisaré por la noche si la puerta de mañana está vacía.');
+  } catch (err) {
+    console.error(err);
+    toast('No he podido activar los avisos. Inténtalo otra vez en un rato.', 5000);
+  } finally {
+    loading(null);
+    btn.disabled = false;
+    renderList();
+    if (state.sel === 'avisos') renderDetail();
+  }
 }
 
 function renderReplies(box) {

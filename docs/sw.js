@@ -9,7 +9,7 @@ self.addEventListener('push', (e) => {
     body: d.body || 'Ya puedes abrir la puerta de hoy ❤️',
     icon: 'icon-192.png',
     badge: 'icon-192.png',
-    tag: 'adviento',
+    tag: d.tag || 'adviento',
     renotify: true,
     data: { url: d.url || './' },
   }));

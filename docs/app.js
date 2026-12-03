@@ -275,6 +275,7 @@ function onDoor(door, day) {
 }
 
 function markOpened(day) {
+  if (!state.opened.has(day)) reportOpens([day], new Date(Date.now() + state.offset).toISOString());
   state.opened.add(day);
   store.set(LS_OPENED, JSON.stringify([...state.opened]));
   refreshDoors();
@@ -610,8 +611,11 @@ function enterCalendar() {
   const m = location.hash.match(/^#puerta-(\d+)$/);
   if (m && +m[1] <= state.unlocked) {
     history.replaceState(null, '', location.pathname + location.search);
+    if (!state.opened.has(+m[1])) markOpened(+m[1]);
     openSheet(+m[1]);
   }
+  // Puertas que abrió antes de que existiera el registro (sin hora)
+  reportOpens([...state.opened].filter((d) => d <= state.unlocked), null);
 }
 
 async function main() {
@@ -708,12 +712,38 @@ async function ghPut(path, bytes, message) {
   }
   ghToken ??= new TextDecoder().decode(await decrypt(await fetchBin('editor.bin')));
   const r = { ...REPO, ...(state.pub.repo || {}) };
-  const res = await fetch(`https://api.github.com/repos/${r.owner}/${r.repo}/contents/${path}`, {
-    method: 'PUT',
-    headers: { Authorization: `Bearer ${ghToken}`, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ message, content: toB64(bytes), branch: r.branch }),
-  });
-  if (!res.ok) throw new Error(`GitHub ${res.status}`);
+  for (let attempt = 1; ; attempt++) {
+    const res = await fetch(`https://api.github.com/repos/${r.owner}/${r.repo}/contents/${path}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${ghToken}`, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message, content: toB64(bytes), branch: r.branch }),
+    });
+    if (res.ok) return;
+    // 409: otro cambio a la vez en el repositorio → reintentar en un momento
+    if (res.status !== 409 || attempt >= 3) throw new Error(`GitHub ${res.status}`);
+    await new Promise((ok) => setTimeout(ok, 1500 * attempt));
+  }
+}
+
+// ---------- que él sepa cuándo abre cada puerta ----------
+// Cada apertura se guarda cifrada en data/o/. No se registra en la vista previa
+// ni en los dispositivos donde se ha entrado al editor (los suyos).
+async function reportOpens(days, at) {
+  if (preview || store.get('adv-editor')) return;
+  const sent = new Set(jsonStore('adv-open-sent', []));
+  const fresh = [...new Set(days)].filter((d) => !sent.has(d)).sort((a, b) => a - b);
+  if (!fresh.length) return;
+  fresh.forEach((d) => sent.add(d));
+  store.set('adv-open-sent', JSON.stringify([...sent]));
+  try {
+    const payload = enc.encode(JSON.stringify({ opens: fresh.map((day) => ({ day, at })) }));
+    await ghPut(`docs/data/o/${Date.now()}-${randId()}.bin`, await encryptBytes(payload), `Puerta ${fresh.join(', ')} abierta`);
+  } catch (err) {
+    console.warn(err);
+    const back = new Set(jsonStore('adv-open-sent', []));
+    fresh.forEach((d) => back.delete(d));
+    store.set('adv-open-sent', JSON.stringify([...back]));
+  }
 }
 
 const randId = () => [...crypto.getRandomValues(new Uint8Array(6))].map((b) => b.toString(16).padStart(2, '0')).join('');
