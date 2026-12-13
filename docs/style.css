@@ -688,7 +688,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .al-note { margin: 0 0 8px; color: var(--ink-soft); font-size: 14px; }
 .al-voucher { margin: 0 0 10px; padding: 12px; border-radius: 10px; text-align: center; background: #f2dcae; color: var(--wine-800); font-family: var(--display); font-style: italic; font-size: 18px; }
 .al-voucher small { display: block; font-family: var(--body); font-style: normal; font-size: 10px; font-weight: 700; letter-spacing: .2em; }
-.al-mem { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 0 0 10px; }
+.al-mem { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin: 0 0 10px; }
 .al-mem img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 6px; }
 .al-final { text-align: center; }
 .al-sign { font-family: var(--display); font-style: italic; font-size: 20px; color: var(--red); margin: 0; }
@@ -705,3 +705,44 @@ button { font: inherit; color: inherit; cursor: pointer; }
   .al-day { box-shadow: none; border: 1px solid #eadfcd; break-inside: avoid; page-break-inside: avoid; }
   .al-img img { max-height: 120mm; }
 }
+
+/* ---------- memoria por niveles ---------- */
+.memory-level { display: flex; align-items: center; justify-content: center; gap: 10px; margin: -4px 0 12px; font-size: 13px; font-weight: 700; color: var(--wine-700); letter-spacing: .04em; }
+.ml-dots { display: inline-flex; gap: 5px; }
+.ml-dots i { width: 8px; height: 8px; border-radius: 50%; background: rgba(122, 90, 95, .22); }
+.ml-dots i.done { background: var(--gold); }
+.ml-dots i.now { background: var(--red); box-shadow: 0 0 0 3px rgba(163, 38, 58, .18); }
+.memory-grid.mosaic { gap: 4px; }
+.memory-grid.mosaic img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 6px; background: rgba(122, 90, 95, .1); display: block; }
+.memory-next { margin-top: 14px; padding: 14px; border-radius: 14px; background: rgba(217, 168, 78, .16); }
+.memory-next p { margin: 0 0 10px; font-weight: 700; color: var(--wine-800); }
+.memory-next .btn-gold { padding: 11px 22px; }
+
+/* ---------- puzzle ---------- */
+.puzzle { margin: 6px 0 22px; text-align: center; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.pz-board {
+  position: relative; width: 100%; margin: 0 auto; border-radius: 6px;
+  background: radial-gradient(rgba(122, 90, 95, .08) 1px, transparent 1.2px) 0 0 / 10px 10px, rgba(122, 90, 95, .07);
+  box-shadow: inset 0 0 0 1px rgba(122, 90, 95, .18);
+  touch-action: manipulation;
+}
+.pz-board > * { position: absolute; inset: 0; width: 100%; height: 100%; }
+.pz-ghost { opacity: 0; transition: opacity .25s; object-fit: cover; border-radius: 6px; }
+.pz-board.peek .pz-ghost { opacity: .9; z-index: 3; }
+.pz-lines { pointer-events: none; }
+.pz-placed { pointer-events: none; }
+.pz-final { opacity: 0; transition: opacity .8s ease .2s; object-fit: cover; border-radius: 6px; pointer-events: none; }
+.pz-board.done .pz-final { opacity: 1; }
+.pz-board.done { box-shadow: 0 10px 26px rgba(59, 26, 32, .3); }
+.pz-board.aim { box-shadow: inset 0 0 0 2px var(--gold); cursor: crosshair; }
+.pz-piece { position: absolute; left: 0; top: 0; transform-origin: 0 0; filter: drop-shadow(0 2px 3px rgba(59, 26, 32, .35)); }
+.pz-piece.on { filter: none; }
+.pz-piece.snap { animation: pz-snap .35s ease; }
+@keyframes pz-snap { 40% { filter: brightness(1.35) drop-shadow(0 0 6px rgba(240, 207, 133, .9)); } }
+.pz-piece.drag { position: fixed; z-index: 90; pointer-events: none; filter: drop-shadow(0 10px 14px rgba(0, 0, 0, .4)); }
+.pz-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 10px 0 8px; font-size: 13px; color: var(--ink-soft); }
+.pz-peek { border: 1px solid rgba(122, 90, 95, .3); background: #fff; color: var(--wine-800); border-radius: 999px; padding: 7px 12px; font: inherit; font-weight: 700; font-size: 13px; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.pz-tray { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px; padding: 8px 4px; border-radius: 14px; background: rgba(122, 90, 95, .06); min-height: 40px; }
+.pz-tray:empty { display: none; }
+.pz-slot { position: relative; flex: none; touch-action: none; cursor: grab; border-radius: 8px; }
+.pz-slot.sel { background: rgba(217, 168, 78, .35); box-shadow: 0 0 0 2px var(--gold); }

@@ -183,7 +183,10 @@ input:focus, textarea:focus { border-color: var(--gold); box-shadow: 0 0 0 3px r
 label.check { display: flex; gap: 10px; align-items: flex-start; font-weight: 500; color: var(--ink); font-size: 14px; margin: 4px 0 0; cursor: pointer; }
 label.check input { width: 20px; height: 20px; margin: 0; flex: none; accent-color: var(--red); }
 .mem-prev { display: grid; grid-template-columns: repeat(auto-fill, minmax(70px, 1fr)); gap: 6px; margin: 0 0 10px; }
-.mem-prev img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 8px; background: #f2ebe2; }
+.mem-prev img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 8px; background: #f2ebe2; display: block; }
+.mem-cell { position: relative; }
+.mem-x { position: absolute; top: 3px; right: 3px; width: 22px; height: 22px; border-radius: 50%; border: 0; padding: 0; background: rgba(46, 26, 30, .75); color: #fff; font-size: 15px; line-height: 22px; }
+select { display: block; width: 100%; margin-top: 6px; padding: 11px 12px; border-radius: 10px; border: 1px solid var(--line); background: #fff; font: inherit; font-size: 16px; font-weight: 400; color: var(--ink); }
 .replies-panel { display: flex; flex-direction: column; gap: 0; }
 .reply-item { padding: 10px 0; border-bottom: 1px solid var(--line); }
 .reply-item:last-child { border-bottom: 0; }

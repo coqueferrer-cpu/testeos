@@ -39,6 +39,7 @@ const KINDS = {
   video: { icon: '🎬', label: 'Vídeo' },
   link: { icon: '🔗', label: 'Enlace' },
   memory: { icon: '🧠', label: 'Juego de memoria' },
+  puzzle: { icon: '🧩', label: 'Puzzle' },
 };
 
 // ------------------------------------------------------------------ utilidades
@@ -418,6 +419,7 @@ function renderDetail() {
         <button class="btn" data-add="video">🎬 Vídeo</button>
         <button class="btn" data-add="link">🔗 Enlace</button>
         <button class="btn" data-add="memory">🧠 Juego de memoria</button>
+        <button class="btn" data-add="puzzle">🧩 Puzzle</button>
       </div>
     </div>
     <div id="day-replies"></div>`;
@@ -544,20 +546,72 @@ function blockCard(day, b, i) {
       break;
     }
     case 'memory': {
+      b.cards ??= [];
       const g = document.createElement('div');
       g.className = 'mem-prev';
-      for (const c of b.cards || []) {
-        const im = document.createElement('img');
-        im.alt = '';
-        g.append(im);
-        (c._url ? Promise.resolve(c._url) : mediaUrl(c.src, 'image/jpeg')).then((u) => { im.src = u; }).catch(() => {});
-      }
+      b.cards.forEach((c, n) => {
+        const cell = document.createElement('div');
+        cell.className = 'mem-cell';
+        cell.innerHTML = `<img alt=""><button class="mem-x" type="button" aria-label="Quitar foto">×</button>`;
+        (c._url ? Promise.resolve(c._url) : mediaUrl(c.src, 'image/jpeg')).then((u) => { $('img', cell).src = u; }).catch(() => {});
+        $('.mem-x', cell).onclick = () => {
+          if (b.cards.length <= MEM_MIN) { toast(`El juego necesita al menos ${MEM_MIN} fotos.`); return; }
+          b.cards.splice(n, 1);
+          setDirty();
+          renderBlocks(day);
+        };
+        g.append(cell);
+      });
       body.append(g);
       const h = document.createElement('p');
       h.className = 'hint';
-      h.textContent = `${(b.cards || []).length} fotos → ${(b.cards || []).length * 2} cartas. Tendrá que encontrar las parejas.`;
+      h.textContent = memoryHint(b.cards.length);
       body.append(h);
+      if (b.cards.length < MEM_MAX) {
+        const more = document.createElement('button');
+        more.type = 'button';
+        more.className = 'btn';
+        more.style.marginBottom = '12px';
+        more.textContent = `➕ Añadir más fotos (hasta ${MEM_MAX})`;
+        more.onclick = async () => {
+          try {
+            const files = await pickFiles('image/*', true);
+            if (!files.length) return;
+            const room = MEM_MAX - b.cards.length;
+            if (files.length > room) toast(`Solo caben ${room} más (máximo ${MEM_MAX}). He cogido las primeras.`, 5000);
+            b.cards.push(...await memoryCards(files.slice(0, room)));
+            setDirty();
+            renderBlocks(day);
+          } catch (err) {
+            toast(err.message || 'No he podido añadirlas.', 5000);
+          } finally {
+            loading(null);
+          }
+        };
+        body.append(more);
+      }
       field('Premio al terminar (opcional)', 'text', { placeholder: '¡Te has ganado un beso! 😘' });
+      break;
+    }
+    case 'puzzle': {
+      const img = document.createElement('img');
+      img.className = 'media-prev img';
+      img.alt = '';
+      body.append(img);
+      (b._url ? Promise.resolve(b._url) : mediaUrl(b.thumb || b.src, 'image/jpeg')).then((u) => { img.src = u; }).catch(() => {});
+      const l = document.createElement('label');
+      l.textContent = 'Número de piezas';
+      const sel = document.createElement('select');
+      for (const [n, name] of [[12, 'Fácil'], [20, 'Normal'], [30, 'Difícil'], [48, 'Muy difícil']]) sel.add(new Option(`${n} piezas · ${name}`, n));
+      sel.value = String(b.pieces || 20);
+      sel.onchange = () => { b.pieces = +sel.value; setDirty(); };
+      l.append(sel);
+      body.append(l);
+      const h = document.createElement('p');
+      h.className = 'hint';
+      h.textContent = 'Las piezas salen desordenadas debajo de la foto y tiene que arrastrarlas a su sitio. Si se atasca, puede mantener pulsado «Ver la foto».';
+      body.append(h);
+      field('Premio al terminar (opcional)', 'text', { placeholder: '¡Premio: elegimos peli esta noche! 🍿' });
       break;
     }
     case 'audio': {
@@ -644,16 +698,20 @@ async function addBlock(day, kind) {
       const [f] = await pickFiles('audio/*,.m4a,.mp3,.ogg,.opus,.wav,.aac', false);
       if (f) push(await audioBlock(f, f.type || guessMime(f.name)));
     } else if (kind === 'memory') {
-      const files = (await pickFiles('image/*', true)).slice(0, 8);
+      let files = await pickFiles('image/*', true);
       if (!files.length) return;
-      if (files.length < 3) throw new Error('Elige al menos 3 fotos (máximo 8) para el juego de memoria.');
-      const cards = [];
-      for (const [n, f] of files.entries()) {
-        loading(`Preparando foto ${n + 1} de ${files.length}…`);
-        const ib = await imageBlock(f);
-        cards.push({ _new: { src: ib._new.thumb }, _url: ib._url });
+      if (files.length < MEM_MIN) throw new Error(`Elige al menos ${MEM_MIN} fotos (hasta ${MEM_MAX}) para el juego de memoria.`);
+      if (files.length > MEM_MAX) {
+        toast(`Has elegido ${files.length}: el máximo es ${MEM_MAX}, he cogido las primeras.`, 5000);
+        files = files.slice(0, MEM_MAX);
       }
-      push({ t: 'memory', cards, text: '' });
+      push({ t: 'memory', cards: await memoryCards(files), text: '' });
+    } else if (kind === 'puzzle') {
+      const [f] = await pickFiles('image/*', false);
+      if (!f) return;
+      loading('Preparando la foto del puzzle…');
+      const { caption, t, ...ib } = await imageBlock(f);
+      push({ t: 'puzzle', ...ib, pieces: 20, text: '' });
     } else if (kind === 'video') {
       const [f] = await pickFiles('video/*', false);
       if (!f) return;
@@ -666,6 +724,45 @@ async function addBlock(day, kind) {
   } finally {
     loading(null);
   }
+}
+
+// ---------- juego de memoria ----------
+const MEM_MIN = 3;
+const MEM_MAX = 50;
+
+function memoryLevels(n) {
+  if (n <= 12) return [n];
+  const rounds = Math.ceil(n / 10);
+  return Array.from({ length: rounds }, (_, r) => Math.floor(n / rounds) + (r < n % rounds ? 1 : 0));
+}
+
+function memoryHint(n) {
+  const lv = memoryLevels(n);
+  const base = `${n} fotos → ${n * 2} cartas.`;
+  if (lv.length === 1) return `${base} Tendrá que encontrar las parejas.`;
+  const sizes = [...new Set(lv)].join(' o ');
+  return `${base} Se juega en ${lv.length} niveles de ${sizes} parejas, uno detrás de otro.`;
+}
+
+async function memoryCards(files) {
+  const cards = [];
+  for (const [n, f] of files.entries()) {
+    loading(`Preparando foto ${n + 1} de ${files.length}…`);
+    let bmp;
+    try {
+      bmp = await createImageBitmap(f, { imageOrientation: 'from-image' });
+    } catch {
+      try {
+        bmp = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(f); });
+      } catch {
+        throw new Error(`No puedo abrir «${f.name}». Si es una foto HEIC, conviértela a JPG.`);
+      }
+    }
+    const small = await toJpeg(bmp, 420, 0.8);
+    bmp.close?.();
+    cards.push({ _new: { src: small.bytes }, _url: URL.createObjectURL(small.blob) });
+  }
+  return cards;
 }
 
 function guessMime(name) {

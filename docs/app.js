@@ -384,6 +384,9 @@ function renderBlock(b, i) {
     case 'memory':
       el.append(memoryGame(b, state.current, i));
       break;
+    case 'puzzle':
+      el.append(puzzleGame(b, state.current, i));
+      break;
     case 'video': {
       const fig = document.createElement('figure');
       fig.className = 'polaroid';
@@ -945,69 +948,386 @@ function addScratch(ph, day, i) {
 }
 
 // ---------- juego de memoria ----------
+// Juego de memoria por niveles: hasta 12 fotos en un nivel; con más, se reparten
+// en niveles de unas 10 parejas (50 fotos → 5 niveles).
+function memoryLevels(n) {
+  if (n <= 12) return [n];
+  const rounds = Math.ceil(n / 10);
+  return Array.from({ length: rounds }, (_, r) => Math.floor(n / rounds) + (r < n % rounds ? 1 : 0));
+}
+
 function memoryGame(b, day, i) {
   const key = scratchKey(day, i);
   const won = () => jsonStore('adv-memory', []).includes(key);
+  const cards = (b.cards || []).filter((c) => c.src);
+  const levels = memoryLevels(cards.length);
+  const starts = levels.map((_, r) => levels.slice(0, r).reduce((a, x) => a + x, 0));
   const wrap = document.createElement('div');
   wrap.className = 'memory';
-  const cards = (b.cards || []).filter((c) => c.src);
-  const deck = cards.flatMap((c, k) => [k, k]);
-  for (let k = deck.length - 1; k > 0; k--) { const j = Math.floor(Math.random() * (k + 1)); [deck[k], deck[j]] = [deck[j], deck[k]]; }
   wrap.innerHTML = `<p class="memory-title">🧠 Encuentra las parejas</p>
-    <div class="memory-grid" style="--cols:${deck.length <= 6 ? 3 : 4}"></div>
+    <div class="memory-level" ${levels.length > 1 ? '' : 'hidden'}></div>
+    <div class="memory-grid"></div>
     <p class="memory-moves"></p>
+    <div class="memory-next" hidden></div>
     <div class="memory-prize" hidden></div>`;
   const grid = $('.memory-grid', wrap);
+  const lvlBox = $('.memory-level', wrap);
   const moves = $('.memory-moves', wrap);
+  const nextBox = $('.memory-next', wrap);
   const prize = $('.memory-prize', wrap);
+  const progress = jsonStore('adv-memory-lvl', {});
+  let level = Math.min(progress[key]?.level || 0, levels.length - 1);
+  let tries = progress[key]?.tries || 0;
+
   const showPrize = () => {
     prize.hidden = false;
     prize.innerHTML = `<p class="mp-title">¡Lo has conseguido! 🎉</p>${b.text ? `<p class="mp-text">${esc(b.text)}</p>` : ''}`;
   };
-  let open = [];
-  let found = 0;
-  let tries = 0;
-  let busy = false;
-  deck.forEach((k) => {
-    const c = document.createElement('button');
-    c.className = 'mcard';
-    c.dataset.k = k;
-    c.setAttribute('aria-label', 'Carta');
-    c.innerHTML = '<span class="mface mback"></span><span class="mface mfront"><img alt=""></span>';
-    media(cards[k].src, 'image/jpeg').then((u) => { $('img', c).src = u; }).catch(() => {});
-    grid.append(c);
-  });
+  const paintLevel = () => {
+    lvlBox.innerHTML = `<span>Nivel ${level + 1} de ${levels.length}</span><span class="ml-dots">${levels.map((_, r) => `<i class="${r < level ? 'done' : r === level ? 'now' : ''}"></i>`).join('')}</span>`;
+  };
+  const saveProgress = () => {
+    const all = jsonStore('adv-memory-lvl', {});
+    all[key] = { level, tries };
+    store.set('adv-memory-lvl', JSON.stringify(all));
+  };
+
+  // Terminado: mosaico con todas las fotos
   if (won()) {
-    for (const c of grid.children) c.classList.add('flip', 'matched');
-    moves.textContent = '';
+    grid.classList.add('mosaic');
+    grid.style.setProperty('--cols', cards.length <= 8 ? 4 : cards.length <= 24 ? 5 : 6);
+    for (const c of cards) {
+      const im = document.createElement('img');
+      im.alt = '';
+      media(c.src, 'image/jpeg').then((u) => { im.src = u; }).catch(() => {});
+      grid.append(im);
+    }
+    lvlBox.hidden = true;
     showPrize();
     return wrap;
   }
-  grid.onclick = (e) => {
-    const c = e.target.closest('.mcard');
-    if (!c || busy || c.classList.contains('flip')) return;
-    c.classList.add('flip');
-    open.push(c);
-    if (open.length < 2) return;
-    tries++;
-    moves.textContent = `${tries} ${tries === 1 ? 'intento' : 'intentos'}`;
-    const [a, z] = open;
-    open = [];
-    if (a.dataset.k === z.dataset.k) {
+
+  function play() {
+    nextBox.hidden = true;
+    paintLevel();
+    const ids = Array.from({ length: levels[level] }, (_, k) => starts[level] + k);
+    const deck = ids.flatMap((k) => [k, k]);
+    for (let k = deck.length - 1; k > 0; k--) { const j = Math.floor(Math.random() * (k + 1)); [deck[k], deck[j]] = [deck[j], deck[k]]; }
+    grid.style.setProperty('--cols', deck.length <= 6 ? 3 : deck.length === 20 ? 5 : 4);
+    grid.innerHTML = '';
+    for (const k of deck) {
+      const c = document.createElement('button');
+      c.className = 'mcard';
+      c.dataset.k = k;
+      c.setAttribute('aria-label', 'Carta');
+      c.innerHTML = '<span class="mface mback"></span><span class="mface mfront"><img alt=""></span>';
+      media(cards[k].src, 'image/jpeg').then((u) => { $('img', c).src = u; }).catch(() => {});
+      grid.append(c);
+    }
+    moves.textContent = tries ? `${tries} intentos` : '';
+    let open = [];
+    let found = 0;
+    let busy = false;
+    grid.onclick = (e) => {
+      const c = e.target.closest('.mcard');
+      if (!c || busy || c.classList.contains('flip')) return;
+      c.classList.add('flip');
+      open.push(c);
+      if (open.length < 2) return;
+      tries++;
+      moves.textContent = `${tries} ${tries === 1 ? 'intento' : 'intentos'}`;
+      const [a, z] = open;
+      open = [];
+      if (a.dataset.k !== z.dataset.k) {
+        busy = true;
+        setTimeout(() => { a.classList.remove('flip'); z.classList.remove('flip'); busy = false; }, 850);
+        return;
+      }
       a.classList.add('matched');
       z.classList.add('matched');
-      if (++found === cards.length) {
-        const list = jsonStore('adv-memory', []);
-        list.push(key);
-        store.set('adv-memory', JSON.stringify(list));
-        confetti(140);
-        setTimeout(showPrize, 400);
+      if (++found < ids.length) return;
+      grid.onclick = null;
+      if (level + 1 < levels.length) {
+        level++;
+        saveProgress();
+        confetti(60, { small: false });
+        nextBox.hidden = false;
+        nextBox.innerHTML = `<p>¡Nivel ${level} superado! 🎉</p><button class="btn-gold" type="button">Siguiente nivel →</button>`;
+        $('button', nextBox).onclick = () => { play(); wrap.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+        return;
       }
-    } else {
-      busy = true;
-      setTimeout(() => { a.classList.remove('flip'); z.classList.remove('flip'); busy = false; }, 850);
-    }
+      const list = jsonStore('adv-memory', []);
+      list.push(key);
+      store.set('adv-memory', JSON.stringify(list));
+      lvlBox.hidden = true;
+      confetti(140);
+      setTimeout(showPrize, 400);
+    };
+  }
+  play();
+  return wrap;
+}
+
+// ---------- puzzle ----------
+// Piezas con forma de puzzle (dibujadas en canvas). Se arrastran desde la
+// bandeja hasta su sitio, o se toca una pieza y luego el sitio.
+const PUZZLE_GRIDS = { 12: [3, 4], 20: [4, 5], 30: [5, 6], 48: [6, 8] };
+
+function seeded(seed) {
+  let s = seed >>> 0 || 1;
+  return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+}
+
+function piecePath(ctx, x, y, w, h, t, [top, right, bottom, left]) {
+  // Recorre el borde de la celda en el sentido de las agujas del reloj; s=1 saliente, s=-1 entrante
+  const edge = (x0, y0, x1, y1, s) => {
+    if (!s) { ctx.lineTo(x1, y1); return; }
+    const L = Math.hypot(x1 - x0, y1 - y0);
+    const ux = (x1 - x0) / L;
+    const uy = (y1 - y0) / L;
+    const P = (a, bb) => [x0 + ux * a * L + uy * bb * t * s, y0 + uy * a * L - ux * bb * t * s];
+    ctx.lineTo(...P(0.36, 0));
+    ctx.bezierCurveTo(...P(0.42, 0.05), ...P(0.29, 0.82), ...P(0.5, 0.86));
+    ctx.bezierCurveTo(...P(0.71, 0.82), ...P(0.58, 0.05), ...P(0.64, 0));
+    ctx.lineTo(x1, y1);
   };
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  edge(x, y, x + w, y, top);
+  edge(x + w, y, x + w, y + h, right);
+  edge(x + w, y + h, x, y + h, bottom);
+  edge(x, y + h, x, y, left);
+  ctx.closePath();
+}
+
+function puzzleGame(b, day, i) {
+  const key = scratchKey(day, i);
+  const portrait = (b.h || 1) > (b.w || 1);
+  const [a, z] = PUZZLE_GRIDS[b.pieces] || PUZZLE_GRIDS[20];
+  const cols = portrait ? a : z;
+  const rows = portrait ? z : a;
+  const total = cols * rows;
+  const wrap = document.createElement('div');
+  wrap.className = 'puzzle';
+  wrap.innerHTML = `<p class="memory-title">🧩 Monta el puzzle</p>
+    <div class="pz-board" style="aspect-ratio:${b.w}/${b.h}">
+      <img class="pz-ghost" alt=""><canvas class="pz-lines"></canvas><div class="pz-placed"></div><img class="pz-final" alt="">
+    </div>
+    <div class="pz-bar"><span class="pz-count"></span><button class="pz-peek" type="button">👁 Ver la foto</button></div>
+    <div class="pz-tray"></div>
+    <div class="memory-prize" hidden></div>`;
+  const board = $('.pz-board', wrap);
+  const tray = $('.pz-tray', wrap);
+  const count = $('.pz-count', wrap);
+  const prize = $('.memory-prize', wrap);
+  const placedBox = $('.pz-placed', wrap);
+  const showPrize = () => {
+    prize.hidden = false;
+    prize.innerHTML = `<p class="mp-title">¡Puzzle completado! 🎉</p>${b.text ? `<p class="mp-text">${esc(b.text)}</p>` : ''}`;
+  };
+  const saved = () => jsonStore('adv-puzzle', {})[key] || [];
+  const save = (placed) => {
+    const all = jsonStore('adv-puzzle', {});
+    all[key] = placed;
+    store.set('adv-puzzle', JSON.stringify(all));
+  };
+  const done = () => saved().length >= total;
+
+  // Al terminar (o al volver a abrirla terminada) se ve la foto entera
+  const finish = (celebrate) => {
+    board.classList.add('done');
+    $('.pz-bar', wrap).hidden = true;
+    tray.hidden = true;
+    showPrize();
+    if (celebrate) confetti(160);
+  };
+
+  media(b.src, 'image/jpeg').then((url) => {
+    $('.pz-ghost', wrap).src = url;
+    $('.pz-final', wrap).src = url;
+    if (done()) return finish(false);
+    const img = new Image();
+    img.onload = () => requestAnimationFrame(() => build(img));
+    img.src = url;
+  });
+
+  let peek = $('.pz-peek', wrap);
+  const togglePeek = (on) => board.classList.toggle('peek', on);
+  peek.onpointerdown = () => togglePeek(true);
+  for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) peek.addEventListener(ev, () => togglePeek(false));
+  peek.onclick = (e) => e.preventDefault();
+
+  function build(img) {
+    const W = board.clientWidth;
+    const H = board.clientHeight;
+    if (!board.isConnected || !W || !H) return;
+    const cw = W / cols;
+    const ch = H / rows;
+    const t = Math.min(cw, ch) * 0.24;
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    // Forma de cada unión (igual siempre para la misma puerta)
+    const rnd = seeded(day * 7919 + i * 104729 + total);
+    const hz = Array.from({ length: rows - 1 }, () => Array.from({ length: cols }, () => (rnd() < 0.5 ? 1 : -1)));
+    const vt = Array.from({ length: rows }, () => Array.from({ length: cols - 1 }, () => (rnd() < 0.5 ? 1 : -1)));
+    const edgesOf = (r, c) => [
+      r ? -hz[r - 1][c] : 0,
+      c < cols - 1 ? vt[r][c] : 0,
+      r < rows - 1 ? hz[r][c] : 0,
+      c ? -vt[r][c - 1] : 0,
+    ];
+
+    // Siluetas de las piezas en el tablero
+    const lines = $('.pz-lines', wrap);
+    lines.width = W * dpr;
+    lines.height = H * dpr;
+    const lc = lines.getContext('2d');
+    lc.scale(dpr, dpr);
+    lc.strokeStyle = 'rgba(122, 90, 95, .35)';
+    lc.lineWidth = 1;
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) { piecePath(lc, c * cw, r * ch, cw, ch, t, edgesOf(r, c)); lc.stroke(); }
+
+    const pieces = [];
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const cv = document.createElement('canvas');
+        const pw = cw + 2 * t;
+        const ph = ch + 2 * t;
+        cv.width = Math.ceil(pw * dpr);
+        cv.height = Math.ceil(ph * dpr);
+        cv.style.width = `${pw}px`;
+        cv.style.height = `${ph}px`;
+        const g = cv.getContext('2d');
+        g.scale(dpr, dpr);
+        piecePath(g, t, t, cw, ch, t, edgesOf(r, c));
+        g.save();
+        g.clip();
+        g.drawImage(img, t - c * cw, t - r * ch, W, H);
+        g.restore();
+        g.strokeStyle = 'rgba(255, 255, 255, .55)';
+        g.lineWidth = 1.2;
+        g.stroke();
+        cv.dataset.n = r * cols + c;
+        pieces.push({ n: r * cols + c, r, c, cv, pw, ph });
+      }
+    }
+
+    const placed = new Set(saved());
+    const putOnBoard = (p) => {
+      p.cv.className = 'pz-piece on';
+      p.cv.style.left = `${p.c * cw - t}px`;
+      p.cv.style.top = `${p.r * ch - t}px`;
+      p.cv.style.transform = '';
+      placedBox.append(p.cv);
+    };
+    const updateCount = () => { count.textContent = `${placed.size} de ${total} piezas`; };
+
+    // Bandeja: piezas desordenadas, más pequeñas
+    const s = Math.min(0.62, (W - 8) / 5 / (cw + 2 * t) * 1.05);
+    const loose = pieces.filter((p) => !placed.has(p.n));
+    for (let k = loose.length - 1; k > 0; k--) { const j = Math.floor(Math.random() * (k + 1)); [loose[k], loose[j]] = [loose[j], loose[k]]; }
+    for (const p of pieces) if (placed.has(p.n)) putOnBoard(p);
+    for (const p of loose) {
+      const slot = document.createElement('div');
+      slot.className = 'pz-slot';
+      slot.style.width = `${p.pw * s}px`;
+      slot.style.height = `${p.ph * s}px`;
+      p.cv.className = 'pz-piece';
+      p.cv.style.transform = `scale(${s})`;
+      slot.append(p.cv);
+      p.slot = slot;
+      tray.append(slot);
+    }
+    updateCount();
+
+    let selected = null;
+    const select = (p) => {
+      selected?.slot?.classList.remove('sel');
+      selected = p;
+      p?.slot?.classList.add('sel');
+      board.classList.toggle('aim', !!p);
+    };
+    const place = (p) => {
+      placed.add(p.n);
+      save([...placed]);
+      p.slot.remove();
+      p.slot = null;
+      putOnBoard(p);
+      p.cv.classList.add('snap');
+      navigator.vibrate?.(15);
+      updateCount();
+      if (placed.size === total) {
+        select(null);
+        setTimeout(() => finish(true), 450);
+      }
+    };
+    const scroller = wrap.closest('.sheet-panel');
+    const nope = () => { board.classList.remove('shake'); void board.offsetWidth; board.classList.add('shake'); };
+
+    // Tocar el tablero con una pieza elegida
+    board.addEventListener('click', (e) => {
+      if (!selected) return;
+      const rect = board.getBoundingClientRect();
+      const c = Math.floor((e.clientX - rect.left) / cw);
+      const r = Math.floor((e.clientY - rect.top) / ch);
+      if (r === selected.r && c === selected.c) { const p = selected; select(null); place(p); } else nope();
+    });
+
+    // Arrastrar desde la bandeja
+    tray.addEventListener('pointerdown', (e) => {
+      const slot = e.target.closest('.pz-slot');
+      if (!slot) return;
+      const p = pieces.find((x) => x.slot === slot);
+      const sx = e.clientX;
+      const sy = e.clientY;
+      let drag = false;
+      let timer = 0;
+      const lift = 34; // la pieza va un poco por encima del dedo
+      const move = (ev) => {
+        if (!drag) {
+          if (Math.hypot(ev.clientX - sx, ev.clientY - sy) < 6) return;
+          drag = true;
+          select(null);
+          p.cv.classList.add('drag');
+          p.cv.style.transform = 'none';
+          document.body.append(p.cv);
+        }
+        ev.preventDefault();
+        p.cv.style.left = `${ev.clientX - p.pw / 2}px`;
+        p.cv.style.top = `${ev.clientY - p.ph / 2 - lift}px`;
+        // desplazar la hoja si la pieza llega al borde
+        clearInterval(timer);
+        const sr = scroller?.getBoundingClientRect();
+        if (sr) {
+          const dir = ev.clientY < sr.top + 70 ? -1 : ev.clientY > sr.bottom - 50 ? 1 : 0;
+          if (dir) timer = setInterval(() => { scroller.scrollTop += dir * 9; }, 16);
+        }
+      };
+      const up = (ev) => {
+        slot.releasePointerCapture?.(e.pointerId);
+        slot.removeEventListener('pointermove', move);
+        slot.removeEventListener('pointerup', up);
+        slot.removeEventListener('pointercancel', up);
+        clearInterval(timer);
+        if (!drag) { select(selected === p ? null : p); return; }
+        p.cv.classList.remove('drag');
+        const rect = board.getBoundingClientRect();
+        const cx = ev.clientX - rect.left;
+        const cy = ev.clientY - lift - rect.top;
+        const ok = Math.hypot(cx - (p.c + 0.5) * cw, cy - (p.r + 0.5) * ch) < Math.min(cw, ch) * 0.5;
+        if (ok) { place(p); return; }
+        p.cv.style.left = '';
+        p.cv.style.top = '';
+        p.cv.style.transform = `scale(${s})`;
+        slot.append(p.cv);
+        const inside = cx > 0 && cy > 0 && cx < rect.width && cy < rect.height;
+        if (inside) nope();
+      };
+      slot.setPointerCapture?.(e.pointerId);
+      slot.addEventListener('pointermove', move);
+      slot.addEventListener('pointerup', up);
+      slot.addEventListener('pointercancel', up);
+    });
+  }
   return wrap;
 }
 
@@ -1034,6 +1354,7 @@ async function openAlbum() {
         case 'audio': return `<p class="al-note">🎙️ ${esc(b.caption || `Nota de voz de ${d.from || ''}`)}</p>`;
         case 'song': return `<p class="al-note">🎵 ${esc(b.caption || 'Nuestra canción')}</p>`;
         case 'voucher': return `<div class="al-voucher"><small>VALE POR</small>${esc(b.text)}</div>`;
+        case 'puzzle': return `<figure class="al-img"><img data-src="${esc(b.src)}" alt=""><figcaption>🧩 Puzzle</figcaption></figure>`;
         case 'memory': return `<div class="al-mem">${(b.cards || []).map((c) => `<img data-src="${esc(c.src)}" alt="">`).join('')}</div>`;
         case 'link': return `<p class="al-note">🔗 ${esc(b.text || b.url)}</p>`;
         default: return '';
